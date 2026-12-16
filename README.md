@@ -1,3 +1,5 @@
+<img src="packaging/icon.svg" width="128" alt="screenfreeze icon" align="right">
+
 # screenfreeze
 
 **The projector remote's Freeze and Blank buttons, on your Mac's keyboard.**

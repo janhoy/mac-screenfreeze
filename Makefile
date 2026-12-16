@@ -17,7 +17,7 @@ DIST := dist
 APP  := $(DIST)/$(APP_NAME).app
 DMG  := $(DIST)/$(APP_NAME)-$(VERSION).dmg
 
-.PHONY: help build test run app dmg notarize release notary-setup clean
+.PHONY: help build test run app dmg notarize release notary-setup icon clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -35,6 +35,8 @@ app: ## Signed universal (Apple silicon + Intel) app bundle in dist/
 	mkdir -p "$(APP)/Contents/MacOS"
 	lipo -create $(foreach t,$(TARGETS),target/$(t)/release/$(APP_NAME)) -output "$(APP)/Contents/MacOS/$(APP_NAME)"
 	sed 's/@VERSION@/$(VERSION)/g' packaging/Info.plist > "$(APP)/Contents/Info.plist"
+	mkdir -p "$(APP)/Contents/Resources"
+	cp packaging/AppIcon.icns "$(APP)/Contents/Resources/"
 	codesign --force --options runtime --timestamp --sign "$(IDENTITY)" "$(APP)"
 	codesign --verify --strict --verbose=1 "$(APP)"
 	@echo "Built $(APP) $(VERSION), signed by $(IDENTITY)"
@@ -66,6 +68,14 @@ release: notarize ## Notarize, then publish the disk image as GitHub release v$(
 notary-setup: ## Store notarization credentials in the keychain (asks for an app-specific password)
 	@test -n "$(APPLE_ID)" || { echo "Usage: make notary-setup APPLE_ID=you@example.com"; exit 1; }
 	xcrun notarytool store-credentials $(NOTARY_PROFILE) --apple-id "$(APPLE_ID)" --team-id $(TEAM_ID)
+
+icon: ## Rebuild packaging/AppIcon.icns from packaging/icon.svg (needs rsvg-convert)
+	mkdir -p "$(DIST)/AppIcon.iconset"
+	for s in 16 32 128 256 512; do \
+	  rsvg-convert -w $$s -h $$s packaging/icon.svg -o "$(DIST)/AppIcon.iconset/icon_$${s}x$${s}.png"; \
+	  rsvg-convert -w $$((s*2)) -h $$((s*2)) packaging/icon.svg -o "$(DIST)/AppIcon.iconset/icon_$${s}x$${s}@2x.png"; \
+	done
+	iconutil -c icns "$(DIST)/AppIcon.iconset" -o packaging/AppIcon.icns
 
 clean: ## Remove build output
 	$(CARGO) clean
