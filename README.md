@@ -1,51 +1,77 @@
 # screenfreeze
 
-A tiny macOS menu-bar app for presenters: **freeze**, **blank** or put an **image** on the audience screen
-(projector) while you keep working on your own screen. Like the Freeze and Blank buttons on
-a projector remote, but from the keyboard.
+**The projector remote's Freeze and Blank buttons, on your Mac's keyboard.**
 
-- **Freeze** (default `⌃⌥⌘F`) takes a snapshot of the audience display and shows it
-  full-screen above everything there. Leave the presentation, switch slide deck, open a
-  terminal: the audience keeps seeing the frozen picture until you press the shortcut again.
-- **Blank** (default `⌃⌥⌘B`) covers the audience display with black.
-- **Image** (default `⌃⌥⌘I`) covers it with a picture you choose in the menu (a logo, a
-  "back in 10 minutes" slide). The first time, it asks which picture.
+screenfreeze is a tiny menu-bar app for presenters. With one shortcut it freezes, blanks or
+covers the audience screen (projector, TV, AirPlay display) while your own screen keeps
+working. Leave the presentation, switch slide deck, open a terminal or look something up:
+the audience only sees what you let them see.
 
-Press the same shortcut again to lift the overlay; another action's shortcut switches
-straight to that one. The ❄︎ in the menu bar shows `❄︎ FROZEN`, `◼︎ BLANK` or `▣ IMAGE`
-while an overlay is up, so you can see it from the presenter screen.
+| Action | Default shortcut | The audience sees |
+| ------ | ---------------- | ----------------- |
+| Freeze | `⌃⌥⌘F` | a still snapshot of what was on their screen |
+| Blank  | `⌃⌥⌘B` | black |
+| Image  | `⌃⌥⌘I` | a picture you choose, such as a logo or a break slide |
 
-The default shortcuts are free on a stock Mac and do not collide with the reveal.js decks,
-which only use plain keys, Shift+key and Alt+Shift+key.
+Press the same shortcut again to give the screen back. While an overlay is up the menu bar
+shows `❄︎ FROZEN`, `◼︎ BLANK` or `▣ IMAGE`, so you always know what the room sees.
 
-## Menu
+## Install
 
-- Freeze audience screen / Blank audience screen (black) / Show image on audience screen
-- Audience display: Automatic (the external display), or a named display
-- Choose image…: the picture for Image
-- Freeze, Blank and Image shortcut…: press the new key combination and Save
+Download the latest `.dmg` from [Releases](https://github.com/janhoy/mac-screenfreeze/releases),
+open it and drag **screenfreeze** to Applications. It runs on macOS 14 or later, on Apple
+silicon and Intel.
 
-With only one display connected, the actions show a message instead of covering your own
-screen.
-- Quit
+The first time, macOS asks for **Screen Recording** permission, which Freeze needs to take
+its snapshot (System Settings → Privacy & Security → Screen & System Audio Recording). To
+start screenfreeze with your Mac, add it under System Settings → General → Login Items.
 
-Settings live in `~/Library/Application Support/screenfreeze/config.toml`.
+## Settings
 
-## Build
+Everything is in the ❄︎ menu:
+
+- **Audience display**: Automatic picks the external display; or choose one by name.
+- **Choose image…**: the picture for Image.
+- **Freeze / Blank / Image shortcut…**: press the new key combination and click Save.
+
+The default shortcuts are free on a stock Mac and stay clear of presentation tools, which
+use plain keys and Shift+key. With only one display connected, screenfreeze tells you so
+rather than covering your own screen.
+
+## Build from source
+
+You need Rust (through [rustup](https://rustup.rs), for the universal build) and Xcode's
+command-line tools.
 
 ```sh
-./scripts/bundle.sh
-open target/release/screenfreeze.app
+make help       # list the targets
+make test       # run the tests
+make run        # build a signed app in dist/ and start it
+make dmg        # signed disk image in dist/
+make notarize   # notarize and staple the disk image
+make release    # notarize, then publish the disk image as a GitHub release
 ```
 
-Needs Rust and macOS 14 or later. Freeze needs the **Screen Recording** permission (System
-Settings → Privacy & Security → Screen & System Audio Recording). The bundle is ad-hoc
-signed, so macOS may ask again after a rebuild. To start it at login, add the app under
-System Settings → General → Login Items.
+Signing uses the **Developer ID Application** certificate in your keychain for `TEAM_ID`
+(override with `make app TEAM_ID=XXXXXXXXXX`). Before the first `make notarize`, store
+notarization credentials once with an
+[app-specific password](https://support.apple.com/102654):
+
+```sh
+make notary-setup APPLE_ID=you@example.com
+```
+
+`make release` tags `v<version>` from `Cargo.toml` and needs the
+[GitHub CLI](https://cli.github.com) signed in.
 
 ## How it works
 
-A borderless window at screen-saver level, set to join every Space and sit over full-screen
-apps, covers the audience display and ignores the mouse. Freeze grabs the display with
-macOS's own `screencapture` before showing the window. Global shortcuts come from the
-`global-hotkey` crate, the menu from `tray-icon`.
+A borderless window at screen-saver level, set to join every Space and to sit over
+full-screen apps, covers the audience display and lets the mouse through. Freeze captures
+the display with macOS's own `screencapture` just before the window appears. Global
+shortcuts come from [global-hotkey](https://crates.io/crates/global-hotkey) and the menu
+from [tray-icon](https://crates.io/crates/tray-icon).
+
+## License
+
+[Apache License 2.0](LICENSE)
