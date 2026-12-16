@@ -45,16 +45,21 @@ pub fn screen_names(mtm: MainThreadMarker) -> Vec<String> {
 
 /// The display the audience sees: the one named in the settings when it is connected,
 /// otherwise the first external display, otherwise any display that does not hold the
-/// menu bar, and on a lone laptop the laptop screen itself.
-pub fn audience_screen(mtm: MainThreadMarker, wanted: &str) -> Retained<NSScreen> {
+/// menu bar. None with a single display: covering the presenter's only screen would
+/// leave them looking at a picture of their desktop that ignores every click.
+pub fn audience_screen(mtm: MainThreadMarker, wanted: &str) -> Option<Retained<NSScreen>> {
     let screens = NSScreen::screens(mtm).to_vec();
+    if screens.len() <= 1 {
+        return None;
+    }
+    Some(pick(&screens, wanted))
+}
+
+fn pick(screens: &[Retained<NSScreen>], wanted: &str) -> Retained<NSScreen> {
     if wanted != AUTO {
         if let Some(s) = screens.iter().find(|s| s.localizedName().to_string() == wanted) {
             return s.clone();
         }
-    }
-    if screens.len() <= 1 {
-        return screens.into_iter().next().expect("at least one screen");
     }
     let external: Vec<_> = screens.iter().filter(|s| !is_builtin(s)).collect();
     match external.as_slice() {

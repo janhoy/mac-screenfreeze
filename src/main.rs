@@ -228,9 +228,9 @@ impl App {
             );
             return;
         }
+        let Some(screen) = self.audience_screen() else { return };
         // Take the overlay away first, so the snapshot shows what is really there.
         self.overlay.hide();
-        let screen = screens::audience_screen(self.mtm, &self.cfg.display);
         match screens::capture(&screen) {
             Ok(image) => {
                 self.overlay.show(&screen, Some(&image));
@@ -249,11 +249,26 @@ impl App {
             self.set_off();
             return;
         }
-        let screen = screens::audience_screen(self.mtm, &self.cfg.display);
+        let Some(screen) = self.audience_screen() else { return };
         let image = self.cfg.blank_image.as_deref().and_then(overlay::load_image);
         self.overlay.show(&screen, image.as_deref());
         self.mode = Mode::Blank;
         self.tray.set_title(Some(TITLE_BLANK));
+    }
+
+    /// The audience display, or a message saying why there is none.
+    fn audience_screen(&mut self) -> Option<Retained<objc2_app_kit::NSScreen>> {
+        let screen = screens::audience_screen(self.mtm, &self.cfg.display);
+        if screen.is_none() {
+            self.set_off();
+            self.alert(
+                "No audience screen",
+                "Only one display is connected. Freeze and Blank cover the audience \
+                 screen, so connect a projector, TV or other external display \
+                 (AirPlay works too) and try again.",
+            );
+        }
+        screen
     }
 
     fn set_off(&mut self) {
@@ -393,6 +408,7 @@ impl App {
 
     fn alert(&self, title: &str, text: &str) {
         let alert = NSAlert::new(self.mtm);
+        alert.window().setLevel(objc2_app_kit::NSScreenSaverWindowLevel + 1);
         alert.setMessageText(&NSString::from_str(title));
         alert.setInformativeText(&NSString::from_str(text));
         NSApplication::sharedApplication(self.mtm).activate();

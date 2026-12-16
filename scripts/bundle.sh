@@ -1,6 +1,5 @@
 #!/bin/sh
 # Build target/release/screenfreeze.app, a menu-bar-only app bundle.
-# The bundle gives macOS a stable identity for the Screen Recording permission.
 set -e
 cd "$(dirname "$0")/.."
 cargo build --release
@@ -27,5 +26,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP"
+# Sign with a real identity when there is one: macOS then keeps the Screen Recording
+# permission across rebuilds. Ad-hoc signing works too, but asks again after every build.
+IDENTITY=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 "Apple Development" | sed -E 's/.*"(.*)"/\1/')}
+codesign --force --sign "${IDENTITY:--}" "$APP"
+echo "Signed with: ${IDENTITY:-ad-hoc}"
 echo "Built $APP"
