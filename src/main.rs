@@ -8,6 +8,7 @@
 
 mod config;
 mod overlay;
+mod recorder;
 mod screens;
 
 use std::str::FromStr;
@@ -16,9 +17,9 @@ use std::sync::Mutex;
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSAlert, NSApplication, NSOpenPanel, NSTextField};
-use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString};
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSAlert, NSApplication, NSOpenPanel};
+use objc2_foundation::{NSArray, NSString};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
@@ -277,13 +278,17 @@ impl App {
         self.tray.set_title(Some(TITLE_IDLE));
     }
 
-    fn register_hotkeys(&mut self) {
+    fn unregister_hotkeys(&mut self) {
         if let Some(h) = self.freeze_hk.take() {
             let _ = self.hotkeys.unregister(h);
         }
         if let Some(h) = self.blank_hk.take() {
             let _ = self.hotkeys.unregister(h);
         }
+    }
+
+    fn register_hotkeys(&mut self) {
+        self.unregister_hotkeys();
         let mut problems = Vec::new();
         self.freeze_hk = self.register_one(&self.cfg.freeze_shortcut.clone(), "Freeze", &mut problems);
         self.blank_hk = self.register_one(&self.cfg.blank_shortcut.clone(), "Blank", &mut problems);
@@ -315,28 +320,23 @@ impl App {
 
     fn edit_shortcut(&mut self, freeze: bool) {
         let what = if freeze { "Freeze" } else { "Blank" };
-        let current = if freeze { &self.cfg.freeze_shortcut } else { &self.cfg.blank_shortcut };
-        let default = if freeze { config::DEFAULT_FREEZE } else { config::DEFAULT_BLANK };
-        let info = format!(
-            "Type the shortcut as modifiers and a key joined by +, for example {default}.\n\
-             Modifiers: ctrl, alt (option), shift, cmd. Keys: A-Z, 0-9, F1-F20, Space, \
-             Escape, and so on.\n\nAvoid plain keys, Shift+key and Alt+Shift+key: the \
-             slide decks use those."
-        );
-        let Some(answer) = self.prompt(&format!("{what} shortcut"), &info, current) else {
-            return;
-        };
-        let answer = answer.trim().to_string();
-        if let Err(e) = HotKey::from_str(&answer) {
-            self.alert("Not a valid shortcut", &format!("\"{answer}\": {e}"));
-            return;
+        let current = if freeze { self.cfg.freeze_shortcut.clone() } else { self.cfg.blank_shortcut.clone() };
+        let info = "Press the new key combination now, then Save.\n\n\
+             Use at least one of ⌃ Control, ⌥ Option or ⌘ Command (or a function key). \
+             Plain keys and Shift+key are left out: the slide decks use those.";
+        // Let the current shortcuts reach this dialog instead of firing.
+        self.unregister_hotkeys();
+        let answer = recorder::record(self.mtm, &format!("{what} shortcut"), info, &current);
+        if let Some(answer) = answer {
+            if HotKey::from_str(&answer).is_ok() {
+                if freeze {
+                    self.cfg.freeze_shortcut = answer;
+                } else {
+                    self.cfg.blank_shortcut = answer;
+                }
+                self.cfg.save();
+            }
         }
-        if freeze {
-            self.cfg.freeze_shortcut = answer;
-        } else {
-            self.cfg.blank_shortcut = answer;
-        }
-        self.cfg.save();
         self.register_hotkeys();
     }
 
@@ -414,24 +414,6 @@ impl App {
         NSApplication::sharedApplication(self.mtm).activate();
         alert.runModal();
     }
-
-    fn prompt(&self, title: &str, text: &str, value: &str) -> Option<String> {
-        let alert = NSAlert::new(self.mtm);
-        alert.setMessageText(&NSString::from_str(title));
-        alert.setInformativeText(&NSString::from_str(text));
-        alert.addButtonWithTitle(&NSString::from_str("Save"));
-        alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-        let field = NSTextField::initWithFrame(
-            NSTextField::alloc(self.mtm),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(260.0, 24.0)),
-        );
-        field.setStringValue(&NSString::from_str(value));
-        alert.setAccessoryView(Some(&field));
-        alert.window().setInitialFirstResponder(Some(&field));
-        NSApplication::sharedApplication(self.mtm).activate();
-        let response = alert.runModal();
-        (response == objc2_app_kit::NSAlertFirstButtonReturn).then(|| field.stringValue().to_string())
-    }
 }
 
 fn accel(spec: &str) -> Option<Accelerator> {
@@ -439,7 +421,7 @@ fn accel(spec: &str) -> Option<Accelerator> {
 }
 
 /// "ctrl+alt+cmd+F" → "⌃⌥⌘F", for menu labels.
-fn pretty(spec: &str) -> String {
+pub fn pretty(spec: &str) -> String {
     let mut mods = String::new();
     let mut key = String::new();
     for token in spec.split('+') {
@@ -448,7 +430,21 @@ fn pretty(spec: &str) -> String {
             "alt" | "option" => mods.push('⌥'),
             "shift" => mods.push('⇧'),
             "cmd" | "command" | "super" | "meta" => mods.push('⌘'),
-            _ => key = token.trim().trim_start_matches("Key").trim_start_matches("Digit").to_uppercase(),
+            _ => {
+                let k = token.trim();
+                key = match k.to_lowercase().as_str() {
+                    "arrowleft" => "←".into(),
+                    "arrowright" => "→".into(),
+                    "arrowup" => "↑".into(),
+                    "arrowdown" => "↓".into(),
+                    "space" => "Space".into(),
+                    "enter" => "↩".into(),
+                    "escape" => "⎋".into(),
+                    "backspace" => "⌫".into(),
+                    "tab" => "⇥".into(),
+                    _ => k.trim_start_matches("Key").trim_start_matches("Digit").to_uppercase(),
+                }
+            }
         }
     }
     // Apple's order is ⌃⌥⇧⌘.

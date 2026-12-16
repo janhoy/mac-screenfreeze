@@ -21,7 +21,7 @@ which only use plain keys, Shift+key and Alt+Shift+key.
 - Freeze audience screen / Blank audience screen
 - Audience display: Automatic (the external display), or a named display
 - Blank shows: Black, or Image…
-- Freeze shortcut… / Blank shortcut…: type a shortcut such as `ctrl+alt+cmd+F`
+- Freeze shortcut… / Blank shortcut…: press the new key combination and Save
 - Quit
 
 Settings live in `~/Library/Application Support/screenfreeze/config.toml`.
