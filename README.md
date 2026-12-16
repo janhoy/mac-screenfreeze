@@ -1,27 +1,32 @@
 # screenfreeze
 
-A tiny macOS menu-bar app for presenters: **freeze** or **blank** the audience screen
+A tiny macOS menu-bar app for presenters: **freeze**, **blank** or put an **image** on the audience screen
 (projector) while you keep working on your own screen. Like the Freeze and Blank buttons on
 a projector remote, but from the keyboard.
 
 - **Freeze** (default `⌃⌥⌘F`) takes a snapshot of the audience display and shows it
   full-screen above everything there. Leave the presentation, switch slide deck, open a
   terminal: the audience keeps seeing the frozen picture until you press the shortcut again.
-- **Blank** (default `⌃⌥⌘B`) covers the audience display with black, or with an image you
-  choose (a logo, a "back in 10 minutes" slide).
+- **Blank** (default `⌃⌥⌘B`) covers the audience display with black.
+- **Image** (default `⌃⌥⌘I`) covers it with a picture you choose in the menu (a logo, a
+  "back in 10 minutes" slide). The first time, it asks which picture.
 
-Press the same shortcut again to lift the overlay. The ❄︎ in the menu bar shows
-`❄︎ FROZEN` or `◼︎ BLANK` while an overlay is up, so you can see it from the presenter screen.
+Press the same shortcut again to lift the overlay; another action's shortcut switches
+straight to that one. The ❄︎ in the menu bar shows `❄︎ FROZEN`, `◼︎ BLANK` or `▣ IMAGE`
+while an overlay is up, so you can see it from the presenter screen.
 
 The default shortcuts are free on a stock Mac and do not collide with the reveal.js decks,
 which only use plain keys, Shift+key and Alt+Shift+key.
 
 ## Menu
 
-- Freeze audience screen / Blank audience screen
+- Freeze audience screen / Blank audience screen (black) / Show image on audience screen
 - Audience display: Automatic (the external display), or a named display
-- Blank shows: Black, or Image…
-- Freeze shortcut… / Blank shortcut…: press the new key combination and Save
+- Choose image…: the picture for Image
+- Freeze, Blank and Image shortcut…: press the new key combination and Save
+
+With only one display connected, the actions show a message instead of covering your own
+screen.
 - Quit
 
 Settings live in `~/Library/Application Support/screenfreeze/config.toml`.

@@ -3,8 +3,8 @@
 //! Freeze takes a snapshot of the audience display and shows it full-screen on top of
 //! everything there, so the presenter can keep working (switch decks, leave the
 //! presentation, open a terminal) without the audience seeing it. Blank does the same
-//! with plain black or a chosen image. Each has a global, configurable shortcut; pressing
-//! it again lifts the overlay.
+//! with plain black, and Image with a picture chosen in the menu. Each has a global,
+//! configurable shortcut; pressing it again lifts the overlay.
 
 mod config;
 mod overlay;
@@ -31,8 +31,6 @@ use config::Config;
 use overlay::Overlay;
 
 const TITLE_IDLE: &str = "❄︎";
-const TITLE_FROZEN: &str = "❄︎ FROZEN";
-const TITLE_BLANK: &str = "◼︎ BLANK";
 
 enum UserEvent {
     HotKey(GlobalHotKeyEvent),
@@ -40,30 +38,59 @@ enum UserEvent {
     Tray,
 }
 
-#[derive(PartialEq, Clone, Copy)]
-enum Mode {
-    Off,
-    Frozen,
+/// What can cover the audience screen.
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Action {
+    Freeze,
     Blank,
+    Image,
+}
+
+const ACTIONS: [Action; 3] = [Action::Freeze, Action::Blank, Action::Image];
+
+impl Action {
+    fn name(self) -> &'static str {
+        match self {
+            Action::Freeze => "Freeze",
+            Action::Blank => "Blank",
+            Action::Image => "Image",
+        }
+    }
+    fn menu_label(self) -> &'static str {
+        match self {
+            Action::Freeze => "Freeze audience screen",
+            Action::Blank => "Blank audience screen (black)",
+            Action::Image => "Show image on audience screen",
+        }
+    }
+    fn title(self) -> &'static str {
+        match self {
+            Action::Freeze => "❄︎ FROZEN",
+            Action::Blank => "◼︎ BLANK",
+            Action::Image => "▣ IMAGE",
+        }
+    }
+}
+
+/// The menu item and the registered hotkey of one action.
+struct Slot {
+    action: Action,
+    item: MenuItem,
+    set_item: MenuItem,
+    hotkey: Option<HotKey>,
 }
 
 struct App {
     mtm: MainThreadMarker,
     cfg: Config,
     hotkeys: GlobalHotKeyManager,
-    freeze_hk: Option<HotKey>,
-    blank_hk: Option<HotKey>,
+    slots: Vec<Slot>,
     overlay: Overlay,
-    mode: Mode,
+    active: Option<Action>,
     tray: TrayIcon,
-    freeze_item: MenuItem,
-    blank_item: MenuItem,
-    set_freeze_item: MenuItem,
-    set_blank_item: MenuItem,
     display_menu: Submenu,
     display_items: Vec<(CheckMenuItem, String)>,
-    image_black_item: CheckMenuItem,
-    image_choose_item: CheckMenuItem,
+    image_choose_item: MenuItem,
     quit_item: MenuItem,
 }
 
@@ -107,36 +134,39 @@ impl App {
         let mtm = MainThreadMarker::new().expect("main thread");
         let cfg = Config::load();
 
-        let freeze_item = MenuItem::new("Freeze audience screen", true, None);
-        let blank_item = MenuItem::new("Blank audience screen", true, None);
-        let set_freeze_item = MenuItem::new("Freeze shortcut…", true, None);
-        let set_blank_item = MenuItem::new("Blank shortcut…", true, None);
+        let slots: Vec<Slot> = ACTIONS
+            .iter()
+            .map(|&action| Slot {
+                action,
+                item: MenuItem::new(action.menu_label(), true, None),
+                set_item: MenuItem::new(format!("{} shortcut…", action.name()), true, None),
+                hotkey: None,
+            })
+            .collect();
         let display_menu = Submenu::new("Audience display", true);
-        let image_black_item = CheckMenuItem::new("Black", true, true, None);
-        let image_choose_item = CheckMenuItem::new("Image…", true, false, None);
-        let image_menu = Submenu::with_items("Blank shows", true, &[&image_black_item, &image_choose_item])
-            .expect("menu");
+        let image_choose_item = MenuItem::new("Choose image…", true, None);
         let quit_item = MenuItem::new("Quit screenfreeze", true, None);
 
         let menu = Menu::new();
+        for slot in &slots {
+            menu.append(&slot.item).expect("menu");
+        }
         menu.append_items(&[
-            &freeze_item,
-            &blank_item,
             &PredefinedMenuItem::separator(),
             &display_menu,
-            &image_menu,
+            &image_choose_item,
             &PredefinedMenuItem::separator(),
-            &set_freeze_item,
-            &set_blank_item,
-            &PredefinedMenuItem::separator(),
-            &quit_item,
         ])
         .expect("menu");
+        for slot in &slots {
+            menu.append(&slot.set_item).expect("menu");
+        }
+        menu.append_items(&[&PredefinedMenuItem::separator(), &quit_item]).expect("menu");
 
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_title(TITLE_IDLE)
-            .with_tooltip("screenfreeze: freeze or blank the audience screen")
+            .with_tooltip("screenfreeze: freeze, blank or cover the audience screen")
             .build()
             .expect("status item");
 
@@ -144,18 +174,12 @@ impl App {
             mtm,
             cfg,
             hotkeys: GlobalHotKeyManager::new().expect("hotkey manager"),
-            freeze_hk: None,
-            blank_hk: None,
+            slots,
             overlay: Overlay::new(mtm),
-            mode: Mode::Off,
+            active: None,
             tray,
-            freeze_item,
-            blank_item,
-            set_freeze_item,
-            set_blank_item,
             display_menu,
             display_items: Vec::new(),
-            image_black_item,
             image_choose_item,
             quit_item,
         };
@@ -177,30 +201,22 @@ impl App {
                 if e.state() != HotKeyState::Pressed {
                     return false;
                 }
-                if self.freeze_hk.map(|h| h.id()) == Some(e.id()) {
-                    self.toggle_freeze();
-                } else if self.blank_hk.map(|h| h.id()) == Some(e.id()) {
-                    self.toggle_blank();
+                let hit = self.slots.iter().find(|s| s.hotkey.map(|h| h.id()) == Some(e.id()));
+                if let Some(action) = hit.map(|s| s.action) {
+                    self.toggle(action);
                 }
             }
             UserEvent::Tray => self.refresh_displays(),
             UserEvent::Menu(e) => {
                 let id = e.id();
-                if id == self.freeze_item.id() {
-                    self.toggle_freeze();
-                } else if id == self.blank_item.id() {
-                    self.toggle_blank();
-                } else if id == self.set_freeze_item.id() {
-                    self.edit_shortcut(true);
-                } else if id == self.set_blank_item.id() {
-                    self.edit_shortcut(false);
-                } else if id == self.image_black_item.id() {
-                    self.cfg.blank_image = None;
-                    self.cfg.save();
-                    self.refresh_image_menu();
+                if let Some(action) = self.slots.iter().find(|s| s.item.id() == id).map(|s| s.action) {
+                    self.toggle(action);
+                } else if let Some(action) =
+                    self.slots.iter().find(|s| s.set_item.id() == id).map(|s| s.action)
+                {
+                    self.edit_shortcut(action);
                 } else if id == self.image_choose_item.id() {
                     self.choose_image();
-                    self.refresh_image_menu();
                 } else if id == self.quit_item.id() {
                     self.overlay.hide();
                     return true;
@@ -214,47 +230,60 @@ impl App {
         false
     }
 
-    fn toggle_freeze(&mut self) {
-        if self.mode == Mode::Frozen {
+    /// Show the action's overlay, or lift it when that action is already showing.
+    /// Another action's overlay is replaced.
+    fn toggle(&mut self, action: Action) {
+        if self.active == Some(action) {
             self.set_off();
             return;
         }
-        if !screens::has_capture_permission() {
-            screens::request_capture_permission();
-            self.alert(
-                "Screen Recording permission needed",
-                "Freeze takes a snapshot of the audience screen. Allow screenfreeze under \
-                 System Settings → Privacy & Security → Screen & System Audio Recording, \
-                 then quit and start screenfreeze again.",
-            );
-            return;
-        }
+        let image = match action {
+            Action::Blank => None,
+            Action::Image => match self.image() {
+                Some(img) => Some(img),
+                None => return,
+            },
+            Action::Freeze => {
+                if !screens::has_capture_permission() {
+                    screens::request_capture_permission();
+                    self.alert(
+                        "Screen Recording permission needed",
+                        "Freeze takes a snapshot of the audience screen. Allow screenfreeze under \
+                         System Settings → Privacy & Security → Screen & System Audio Recording, \
+                         then quit and start screenfreeze again.",
+                    );
+                    return;
+                }
+                None
+            }
+        };
         let Some(screen) = self.audience_screen() else { return };
-        // Take the overlay away first, so the snapshot shows what is really there.
-        self.overlay.hide();
-        match screens::capture(&screen) {
-            Ok(image) => {
-                self.overlay.show(&screen, Some(&image));
-                self.mode = Mode::Frozen;
-                self.tray.set_title(Some(TITLE_FROZEN));
+        let image = if action == Action::Freeze {
+            // Take the overlay away first, so the snapshot shows what is really there.
+            self.overlay.hide();
+            match screens::capture(&screen) {
+                Ok(img) => Some(img),
+                Err(msg) => {
+                    self.set_off();
+                    self.alert("Could not take a snapshot", &msg);
+                    return;
+                }
             }
-            Err(msg) => {
-                self.set_off();
-                self.alert("Could not take a snapshot", &msg);
-            }
-        }
+        } else {
+            image
+        };
+        self.overlay.show(&screen, image.as_deref());
+        self.active = Some(action);
+        self.tray.set_title(Some(action.title()));
     }
 
-    fn toggle_blank(&mut self) {
-        if self.mode == Mode::Blank {
-            self.set_off();
-            return;
+    /// The image for the Image action; asks for one the first time.
+    fn image(&mut self) -> Option<Retained<objc2_app_kit::NSImage>> {
+        if let Some(img) = self.cfg.image.as_deref().and_then(overlay::load_image) {
+            return Some(img);
         }
-        let Some(screen) = self.audience_screen() else { return };
-        let image = self.cfg.blank_image.as_deref().and_then(overlay::load_image);
-        self.overlay.show(&screen, image.as_deref());
-        self.mode = Mode::Blank;
-        self.tray.set_title(Some(TITLE_BLANK));
+        self.choose_image();
+        self.cfg.image.as_deref().and_then(overlay::load_image)
     }
 
     /// The audience display, or a message saying why there is none.
@@ -264,7 +293,7 @@ impl App {
             self.set_off();
             self.alert(
                 "No audience screen",
-                "Only one display is connected. Freeze and Blank cover the audience \
+                "Only one display is connected. screenfreeze covers the audience \
                  screen, so connect a projector, TV or other external display \
                  (AirPlay works too) and try again.",
             );
@@ -274,29 +303,30 @@ impl App {
 
     fn set_off(&mut self) {
         self.overlay.hide();
-        self.mode = Mode::Off;
+        self.active = None;
         self.tray.set_title(Some(TITLE_IDLE));
     }
 
     fn unregister_hotkeys(&mut self) {
-        if let Some(h) = self.freeze_hk.take() {
-            let _ = self.hotkeys.unregister(h);
-        }
-        if let Some(h) = self.blank_hk.take() {
-            let _ = self.hotkeys.unregister(h);
+        for slot in &mut self.slots {
+            if let Some(h) = slot.hotkey.take() {
+                let _ = self.hotkeys.unregister(h);
+            }
         }
     }
 
     fn register_hotkeys(&mut self) {
         self.unregister_hotkeys();
         let mut problems = Vec::new();
-        self.freeze_hk = self.register_one(&self.cfg.freeze_shortcut.clone(), "Freeze", &mut problems);
-        self.blank_hk = self.register_one(&self.cfg.blank_shortcut.clone(), "Blank", &mut problems);
-
-        self.freeze_item.set_accelerator(accel(&self.cfg.freeze_shortcut)).ok();
-        self.blank_item.set_accelerator(accel(&self.cfg.blank_shortcut)).ok();
-        self.set_freeze_item.set_text(format!("Freeze shortcut: {}…", pretty(&self.cfg.freeze_shortcut)));
-        self.set_blank_item.set_text(format!("Blank shortcut: {}…", pretty(&self.cfg.blank_shortcut)));
+        for i in 0..self.slots.len() {
+            let action = self.slots[i].action;
+            let spec = self.cfg.shortcut(action.name()).to_string();
+            let hotkey = self.register_one(&spec, action.name(), &mut problems);
+            let slot = &mut self.slots[i];
+            slot.hotkey = hotkey;
+            slot.item.set_accelerator(accel(&spec)).ok();
+            slot.set_item.set_text(format!("{} shortcut: {}…", action.name(), pretty(&spec)));
+        }
         if !problems.is_empty() {
             self.alert("Shortcut not available", &problems.join("\n"));
         }
@@ -307,7 +337,7 @@ impl App {
             Ok(h) => match self.hotkeys.register(h) {
                 Ok(()) => Some(h),
                 Err(e) => {
-                    problems.push(format!("{what} shortcut {spec} could not be registered: {e}"));
+                    problems.push(format!("{what} shortcut {} could not be registered: {e}", pretty(spec)));
                     None
                 }
             },
@@ -318,22 +348,17 @@ impl App {
         }
     }
 
-    fn edit_shortcut(&mut self, freeze: bool) {
-        let what = if freeze { "Freeze" } else { "Blank" };
-        let current = if freeze { self.cfg.freeze_shortcut.clone() } else { self.cfg.blank_shortcut.clone() };
+    fn edit_shortcut(&mut self, action: Action) {
+        let current = self.cfg.shortcut(action.name()).to_string();
         let info = "Press the new key combination now, then Save.\n\n\
              Use at least one of ⌃ Control, ⌥ Option or ⌘ Command (or a function key). \
              Plain keys and Shift+key are left out: the slide decks use those.";
         // Let the current shortcuts reach this dialog instead of firing.
         self.unregister_hotkeys();
-        let answer = recorder::record(self.mtm, &format!("{what} shortcut"), info, &current);
+        let answer = recorder::record(self.mtm, &format!("{} shortcut", action.name()), info, &current);
         if let Some(answer) = answer {
             if HotKey::from_str(&answer).is_ok() {
-                if freeze {
-                    self.cfg.freeze_shortcut = answer;
-                } else {
-                    self.cfg.blank_shortcut = answer;
-                }
+                self.cfg.set_shortcut(action.name(), answer);
                 self.cfg.save();
             }
         }
@@ -345,6 +370,7 @@ impl App {
         panel.setCanChooseFiles(true);
         panel.setCanChooseDirectories(false);
         panel.setAllowsMultipleSelection(false);
+        panel.setMessage(Some(&NSString::from_str("Choose the image to show on the audience screen")));
         let types: Vec<Retained<NSString>> = ["png", "jpg", "jpeg", "heic", "tiff", "gif", "pdf"]
             .iter()
             .map(|s| NSString::from_str(s))
@@ -362,28 +388,24 @@ impl App {
                 self.alert("Could not open image", &path);
                 return;
             }
-            self.cfg.blank_image = Some(path);
+            self.cfg.image = Some(path);
             self.cfg.save();
+            self.refresh_image_menu();
         }
     }
 
     fn refresh_image_menu(&self) {
-        match &self.cfg.blank_image {
+        let label = match &self.cfg.image {
             Some(p) => {
                 let name = std::path::Path::new(p)
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_else(|| p.clone());
-                self.image_choose_item.set_text(format!("Image: {name}…"));
-                self.image_choose_item.set_checked(true);
-                self.image_black_item.set_checked(false);
+                format!("Image: {name}…")
             }
-            None => {
-                self.image_choose_item.set_text("Image…");
-                self.image_choose_item.set_checked(false);
-                self.image_black_item.set_checked(true);
-            }
-        }
+            None => "Choose image…".to_string(),
+        };
+        self.image_choose_item.set_text(label);
     }
 
     /// Rebuild the display list; projectors come and go during a course day.
