@@ -13,8 +13,8 @@ the audience only sees what you let them see.
 | Blank  | `⌃⌥⌘B` | black |
 | Image  | `⌃⌥⌘I` | a picture you choose, such as a logo or a break slide |
 
-Press the same shortcut again to give the screen back. While an overlay is up the menu bar
-shows `❄︎ FROZEN`, `◼︎ BLANK` or `▣ IMAGE`, so you always know what the room sees.
+Press the same shortcut again to give the screen back. While an overlay is up the menu-bar icon
+changes and reads FROZEN, BLANK or IMAGE, so you always know what the room sees.
 
 ## Install
 

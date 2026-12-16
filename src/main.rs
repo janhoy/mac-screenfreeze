@@ -30,7 +30,8 @@ use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 use config::Config;
 use overlay::Overlay;
 
-const TITLE_IDLE: &str = "❄︎";
+/// Menu-bar point size of the status icon; the menu bar's own glyphs are about 13pt.
+const ICON_POINTS: f64 = 18.0;
 
 enum UserEvent {
     HotKey(GlobalHotKeyEvent),
@@ -63,11 +64,12 @@ impl Action {
             Action::Image => "Show image on audience screen",
         }
     }
-    fn title(self) -> &'static str {
+    /// SF Symbol and label shown in the menu bar while this action is up.
+    fn status(self) -> (&'static str, &'static str) {
         match self {
-            Action::Freeze => "❄︎ FROZEN",
-            Action::Blank => "◼︎ BLANK",
-            Action::Image => "▣ IMAGE",
+            Action::Freeze => ("snowflake", "FROZEN"),
+            Action::Blank => ("rectangle.fill", "BLANK"),
+            Action::Image => ("photo.fill", "IMAGE"),
         }
     }
 }
@@ -165,7 +167,6 @@ impl App {
 
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_title(TITLE_IDLE)
             .with_tooltip("screenfreeze: freeze, blank or cover the audience screen")
             .build()
             .expect("status item");
@@ -183,6 +184,7 @@ impl App {
             image_choose_item,
             quit_item,
         };
+        app.set_status("snowflake", "");
         app.register_hotkeys();
         app.refresh_displays();
         app.refresh_image_menu();
@@ -274,7 +276,8 @@ impl App {
         };
         self.overlay.show(&screen, image.as_deref());
         self.active = Some(action);
-        self.tray.set_title(Some(action.title()));
+        let (symbol, label) = action.status();
+        self.set_status(symbol, label);
     }
 
     /// The image for the Image action; asks for one the first time.
@@ -304,7 +307,29 @@ impl App {
     fn set_off(&mut self) {
         self.overlay.hide();
         self.active = None;
-        self.tray.set_title(Some(TITLE_IDLE));
+        self.set_status("snowflake", "");
+    }
+
+    /// Show an SF Symbol, larger than the menu bar's text, and an optional label.
+    fn set_status(&self, symbol: &str, label: &str) {
+        use objc2_app_kit::{NSCellImagePosition, NSFontWeightMedium, NSImage, NSImageSymbolConfiguration};
+        let Some(item) = self.tray.ns_status_item() else { return };
+        let Some(button) = item.button(self.mtm) else { return };
+        let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(ICON_POINTS, unsafe {
+            NSFontWeightMedium
+        });
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            Some(&NSString::from_str("screenfreeze")),
+        )
+        .and_then(|i| i.imageWithSymbolConfiguration(&config));
+        if let Some(image) = image {
+            image.setTemplate(true);
+            button.setImage(Some(&image));
+            button.setImagePosition(NSCellImagePosition::ImageLeft);
+        }
+        let title = if label.is_empty() { String::new() } else { format!(" {label}") };
+        button.setTitle(&NSString::from_str(&title));
     }
 
     fn unregister_hotkeys(&mut self) {
