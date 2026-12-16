@@ -1,0 +1,15 @@
+[package]
+name = "screenfreeze"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dirs = "7.0.0"
+global-hotkey = "0.11.0"
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-foundation = "0.3.2"
+serde = { version = "1.0.230", features = ["derive"] }
+tao = "0.38.0"
+toml = "1.2.3"
+tray-icon = "0.28.0"
