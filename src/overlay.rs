@@ -146,6 +146,7 @@ impl Overlay {
                 }
             }
             Content::Image(img) => self.picture.setImage(Some(img)),
+            Content::Blank(_, "instant") => self.picture.setImage(None),
             Content::Blank(start, "blind") => {
                 self.picture.setImage(start);
                 self.start_blind(frame.size);
