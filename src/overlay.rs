@@ -19,16 +19,21 @@ use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString, NSTimer};
 
 use crate::frost::Frost;
 
-const FLASHLIGHT_PNG: &[u8] = include_bytes!("../assets/flashlight.png");
-/// The flashlight picture (beam included) is this share of the screen's width.
-const FLASHLIGHT_WIDTH: f64 = 0.42;
+/// Objects that can rest on the bottom edge of a blanked screen: their key in the
+/// settings, the picture, its share of the screen's width, and the gap to the right edge.
+const BLANK_OBJECTS: [(&str, &[u8], f64, f64); 2] = [
+    ("flashlight", include_bytes!("../assets/flashlight.png"), 0.42, 0.015),
+    ("cat", include_bytes!("../assets/cat.png"), 0.20, 0.04),
+];
 /// How long the frost takes to creep in.
 const FROST_SECONDS: f64 = 2.2;
 
 pub enum Content<'a> {
-    Frozen(&'a NSImage),
-    /// Black; given what the screen showed, it fades from that to black first.
-    Blank(Option<&'a NSImage>),
+    /// The snapshot, and the frost style: "big", "small" or "none".
+    Frozen(&'a NSImage, &'a str),
+    /// Black, with the named object resting on it; given what the screen showed, it
+    /// fades from that to black first.
+    Blank(Option<&'a NSImage>, &'a str),
     Image(&'a NSImage),
 }
 
@@ -40,7 +45,7 @@ pub struct Overlay {
     picture: Retained<NSImageView>,
     frost: Retained<NSImageView>,
     decor: Retained<NSImageView>,
-    flashlight: Option<Retained<NSImage>>,
+    objects: Vec<(&'static str, Retained<NSImage>, f64, f64)>,
     timer: RefCell<Option<Retained<NSTimer>>>,
 }
 
@@ -86,8 +91,13 @@ impl Overlay {
         container.addSubview(&decor);
         window.setContentView(Some(&container));
 
-        let flashlight = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(FLASHLIGHT_PNG));
-        Overlay { window, picture, frost, decor, flashlight, timer: RefCell::new(None) }
+        let objects = BLANK_OBJECTS
+            .iter()
+            .filter_map(|(name, png, width, margin)| {
+                NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png)).map(|img| (*name, img, *width, *margin))
+            })
+            .collect();
+        Overlay { window, picture, frost, decor, objects, timer: RefCell::new(None) }
     }
 
     /// What the overlay shows right now, when it is up: the starting point for a fade.
@@ -107,24 +117,25 @@ impl Overlay {
         self.decor.setImage(None);
 
         match content {
-            Content::Frozen(img) => {
+            Content::Frozen(img, effect) => {
                 self.picture.setImage(Some(img));
-                self.start_frost(frame.size);
+                if effect != "none" {
+                    self.start_frost(frame.size, effect == "small");
+                }
             }
             Content::Image(img) => self.picture.setImage(Some(img)),
-            Content::Blank(start) => {
+            Content::Blank(start, object) => {
                 self.picture.setImage(start);
-                if let Some(flashlight) = &self.flashlight {
+                if let Some((_, img, share, margin)) = self.objects.iter().find(|(n, ..)| *n == object) {
                     // Resting on the bottom edge of the frame, at the right.
-                    let size = flashlight.size();
-                    let w = frame.size.width * FLASHLIGHT_WIDTH;
+                    let size = img.size();
+                    let w = frame.size.width * share;
                     let h = w * size.height / size.width;
-                    let margin = frame.size.width * 0.015;
                     self.decor.setFrame(NSRect::new(
-                        NSPoint::new(frame.size.width - w - margin, 0.0),
+                        NSPoint::new(frame.size.width - w - frame.size.width * margin, 0.0),
                         NSSize::new(w, h),
                     ));
-                    self.decor.setImage(Some(flashlight));
+                    self.decor.setImage(Some(img));
                 }
                 if start.is_some() {
                     self.start_fade();
@@ -143,12 +154,16 @@ impl Overlay {
         self.decor.setImage(None);
     }
 
-    fn start_frost(&self, size: NSSize) {
+    fn start_frost(&self, size: NSSize, small: bool) {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(42);
-        let frost = Rc::new(Frost::new(size.width, size.height, seed));
+        let frost = Rc::new(if small {
+            Frost::small(size.width, size.height, seed)
+        } else {
+            Frost::new(size.width, size.height, seed)
+        });
         let view = self.frost.clone();
         let started = Instant::now();
         let block = RcBlock::new(move |timer: NonNull<NSTimer>| {

@@ -6,12 +6,12 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSButton, NSColor, NSFont, NSLineBreakMode, NSTextField, NSView,
-    NSWindow, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSButton, NSColor, NSFont, NSLineBreakMode, NSPopUpButton, NSTextField,
+    NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSObject, NSPoint, NSRect, NSSize, NSString};
 
-use crate::config::{Config, DIGITS};
+use crate::config::{Config, BLANK_OBJECTS, DIGITS, FREEZE_EFFECTS};
 use crate::pretty;
 
 /// A click in the Settings window.
@@ -22,6 +22,10 @@ pub enum Click {
     ChangeImageModifiers,
     ChooseImage(u8),
     RemoveImage(u8),
+    /// Index into FREEZE_EFFECTS.
+    FreezeEffect(usize),
+    /// Index into BLANK_OBJECTS.
+    BlankObject(usize),
 }
 
 impl Click {
@@ -32,10 +36,14 @@ impl Click {
             Click::ChangeImageModifiers => 3,
             Click::ChooseImage(d) => 100 + d as isize,
             Click::RemoveImage(d) => 200 + d as isize,
+            Click::FreezeEffect(_) => 300,
+            Click::BlankObject(_) => 301,
         }
     }
-    fn from_tag(tag: isize) -> Option<Click> {
+    fn from_tag(tag: isize, index: usize) -> Option<Click> {
         Some(match tag {
+            300 => Click::FreezeEffect(index),
+            301 => Click::BlankObject(index),
             1 => Click::ChangeFreeze,
             2 => Click::ChangeBlank,
             3 => Click::ChangeImageModifiers,
@@ -63,7 +71,9 @@ define_class!(
     impl Target {
         #[unsafe(method(clicked:))]
         fn clicked(&self, sender: &NSButton) {
-            if let (Some(click), Some(sink)) = (Click::from_tag(sender.tag()), SINK.get()) {
+            // Pop-up menus report the chosen entry; buttons have none.
+            let index: isize = if sender.tag() >= 300 { unsafe { msg_send![sender, indexOfSelectedItem] } } else { 0 };
+            if let (Some(click), Some(sink)) = (Click::from_tag(sender.tag(), index.max(0) as usize), SINK.get()) {
                 (sink.lock().unwrap())(click);
             }
         }
@@ -81,6 +91,8 @@ pub struct Settings {
     freeze_label: Retained<NSTextField>,
     blank_label: Retained<NSTextField>,
     images_label: Retained<NSTextField>,
+    freeze_effect: Retained<NSPopUpButton>,
+    blank_object: Retained<NSPopUpButton>,
     /// Per number key: its shortcut, its file name, its Remove button.
     image_rows: Vec<(u8, Retained<NSTextField>, Retained<NSTextField>, Retained<NSButton>, Retained<NSButton>)>,
 }
@@ -88,7 +100,11 @@ pub struct Settings {
 impl Settings {
     pub fn new(mtm: MainThreadMarker) -> Settings {
         let shortcut_rows = 3.0;
-        let height = MARGIN * 2.0 + 28.0 + shortcut_rows * ROW + 24.0 + 28.0 + DIGITS.len() as f64 * ROW;
+        let fun_rows = 2.0;
+        let height = MARGIN * 2.0
+            + 28.0 + shortcut_rows * ROW + 24.0
+            + 28.0 + fun_rows * ROW + 24.0
+            + 28.0 + DIGITS.len() as f64 * ROW;
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, height));
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -152,6 +168,31 @@ impl Settings {
         let images_label = shortcut_row("Pictures", Click::ChangeImageModifiers, y);
         y -= ROW + 24.0;
 
+        header("Effects", y);
+        y -= 28.0;
+        let popup = |name: &str, entries: &[(&str, &str)], click: Click, y: f64| {
+            text(name, MARGIN, 140.0, y, false);
+            let p = NSPopUpButton::initWithFrame_pullsDown(
+                NSPopUpButton::alloc(mtm),
+                NSRect::new(NSPoint::new(MARGIN + 146.0, y - 26.0), NSSize::new(240.0, 28.0)),
+                false,
+            );
+            for (_, label) in entries {
+                p.addItemWithTitle(&NSString::from_str(label));
+            }
+            p.setTag(click.tag());
+            unsafe {
+                p.setTarget(Some(&target as &AnyObject));
+                p.setAction(Some(sel!(clicked:)));
+            }
+            view.addSubview(&p);
+            p
+        };
+        let freeze_effect = popup("Freeze shows", &FREEZE_EFFECTS, Click::FreezeEffect(0), y);
+        y -= ROW;
+        let blank_object = popup("Blank shows", &BLANK_OBJECTS, Click::BlankObject(0), y);
+        y -= ROW + 24.0;
+
         header("Pictures for the number keys", y);
         y -= 28.0;
         let mut image_rows = Vec::new();
@@ -166,7 +207,17 @@ impl Settings {
 
         window.setContentView(Some(&view));
         window.center();
-        Settings { mtm, window, _target: target, freeze_label, blank_label, images_label, image_rows }
+        Settings {
+            mtm,
+            window,
+            _target: target,
+            freeze_label,
+            blank_label,
+            images_label,
+            freeze_effect,
+            blank_object,
+            image_rows,
+        }
     }
 
     /// Show the current settings.
@@ -175,6 +226,12 @@ impl Settings {
         set(&self.blank_label, &pretty(&cfg.blank_shortcut));
         let mods = pretty(&cfg.image_modifiers);
         set(&self.images_label, &format!("{mods}1 … {mods}0"));
+        let pick = |p: &NSPopUpButton, entries: &[(&str, &str)], value: &str| {
+            let i = entries.iter().position(|(k, _)| *k == value).unwrap_or(0);
+            p.selectItemAtIndex(i as isize);
+        };
+        pick(&self.freeze_effect, &FREEZE_EFFECTS, &cfg.freeze_effect);
+        pick(&self.blank_object, &BLANK_OBJECTS, &cfg.blank_object);
         for (digit, key, name, choose, remove) in &self.image_rows {
             set(key, &pretty(&cfg.image_shortcut(*digit)));
             let path = cfg.image(*digit);

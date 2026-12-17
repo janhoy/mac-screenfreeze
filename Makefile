@@ -77,8 +77,9 @@ icon: ## Rebuild packaging/AppIcon.icns from packaging/icon.svg (needs rsvg-conv
 	done
 	iconutil -c icns "$(DIST)/AppIcon.iconset" -o packaging/AppIcon.icns
 
-assets: ## Rebuild assets/flashlight.png from its SVG (needs rsvg-convert)
+assets: ## Rebuild the PNGs in assets/ from their SVGs (needs rsvg-convert)
 	rsvg-convert -w 1400 -h 400 assets/flashlight.svg -o assets/flashlight.png
+	rsvg-convert -w 700 -h 420 assets/cat.svg -o assets/cat.png
 
 preview: build ## Render frost frames into dist/ to check the look without a second display
 	mkdir -p "$(DIST)"

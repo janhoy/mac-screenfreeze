@@ -14,6 +14,13 @@ pub const AUTO: &str = "auto";
 /// Image slots in keyboard order.
 pub const DIGITS: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
 
+/// How Freeze shows that the screen is frozen.
+pub const FREEZE_EFFECTS: [(&str, &str); 3] =
+    [("big", "Ice crystals, big"), ("small", "Ice crystals, tiny"), ("none", "None")];
+/// What rests on the blanked screen.
+pub const BLANK_OBJECTS: [(&str, &str); 3] =
+    [("none", "Nothing (just black)"), ("flashlight", "Flashlight"), ("cat", "Sleeping cat")];
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
@@ -23,6 +30,10 @@ pub struct Config {
     pub image_modifiers: String,
     /// "auto", or the name of a display as macOS shows it.
     pub display: String,
+    /// One of FREEZE_EFFECTS.
+    pub freeze_effect: String,
+    /// One of BLANK_OBJECTS.
+    pub blank_object: String,
     /// Number key ("0" to "9") → image file.
     pub images: BTreeMap<String, String>,
     /// The single image of earlier versions; moved to number 1 on load.
@@ -37,6 +48,8 @@ impl Default for Config {
             blank_shortcut: DEFAULT_BLANK.into(),
             image_modifiers: DEFAULT_IMAGE_MODIFIERS.into(),
             display: AUTO.into(),
+            freeze_effect: "big".into(),
+            blank_object: "flashlight".into(),
             images: BTreeMap::new(),
             image: None,
         }

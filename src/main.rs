@@ -258,6 +258,18 @@ impl App {
             Click::ChangeBlank => self.edit_shortcut(ShortcutKind::Blank),
             Click::ChangeImageModifiers => self.edit_shortcut(ShortcutKind::ImageModifiers),
             Click::ChooseImage(digit) => self.choose_image(digit),
+            Click::FreezeEffect(i) => {
+                if let Some((key, _)) = config::FREEZE_EFFECTS.get(i) {
+                    self.cfg.freeze_effect = key.to_string();
+                    self.cfg.save();
+                }
+            }
+            Click::BlankObject(i) => {
+                if let Some((key, _)) = config::BLANK_OBJECTS.get(i) {
+                    self.cfg.blank_object = key.to_string();
+                    self.cfg.save();
+                }
+            }
             Click::RemoveImage(digit) => {
                 if self.active == Some(Action::Image(digit)) {
                     self.set_off();
@@ -299,7 +311,7 @@ impl App {
                 // Take the overlay away first, so the snapshot shows what is really there.
                 self.overlay.hide();
                 match screens::capture(&screen) {
-                    Ok(img) => self.overlay.show(&screen, Content::Frozen(&img)),
+                    Ok(img) => self.overlay.show(&screen, Content::Frozen(&img, &self.cfg.freeze_effect)),
                     Err(msg) => {
                         self.set_off();
                         self.alert("Could not take a snapshot", &msg);
@@ -317,7 +329,7 @@ impl App {
                     self.overlay.hide();
                     screens::capture(&screen).ok()
                 });
-                self.overlay.show(&screen, Content::Blank(start.as_deref()));
+                self.overlay.show(&screen, Content::Blank(start.as_deref(), &self.cfg.blank_object));
             }
             Action::Image(_) => {
                 let img = picture.expect("loaded above");

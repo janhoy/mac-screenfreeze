@@ -12,7 +12,7 @@ the audience only sees what you let them see.
 | Action | Default shortcut | The audience sees |
 | ------ | ---------------- | ----------------- |
 | Freeze | `⌃⌥⌘F` | a still snapshot of their screen, with frost creeping in from the edges |
-| Blank  | `⌃⌥⌘B` | their screen fading to black, then an old flashlight resting in the corner |
+| Blank  | `⌃⌥⌘B` | their screen fading to black, with a flashlight or a sleeping cat in the corner |
 | Images | `⌃⌥⌘1` … `⌃⌥⌘0` | one of up to ten pictures you choose: a logo, a break slide, "questions?" |
 
 Press the same shortcut again to give the screen back; another shortcut switches straight
@@ -36,7 +36,9 @@ display** (Automatic picks the external display, or choose one by name), and **S
 
 The Settings window holds the rest: change the Freeze and Blank shortcuts or the modifiers
 for the number keys by pressing the new combination, and choose, change or remove the
-picture on each number key. A number key with no picture asks for one the first time you
+picture on each number key. Under Effects, pick how Freeze shows it is frozen (big ice
+crystals, tiny ones, or nothing) and what rests on a blanked screen (nothing, a flashlight
+or a sleeping cat). A number key with no picture asks for one the first time you
 press it.
 
 The default shortcuts are free on a stock Mac and stay clear of presentation tools, which

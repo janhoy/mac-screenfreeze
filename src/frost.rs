@@ -28,6 +28,8 @@ pub struct Frost {
     size: (f64, f64),
     segs: Vec<Seg>,
     reach: f64,
+    /// How strong the edge haze is, 0..1.
+    haze: f64,
 }
 
 /// A small deterministic random generator; good enough for crystals.
@@ -46,6 +48,53 @@ impl Rng {
 }
 
 impl Frost {
+    /// Fine frost: many tiny six-armed ice crystals, thick at the edges and thinning out
+    /// toward the middle, appearing from the edges inward.
+    pub fn small(width: f64, height: f64, seed: u64) -> Frost {
+        let mut rng = Rng(seed | 1);
+        let mut segs = Vec::new();
+        let short = width.min(height);
+        let count = ((width + height) / 2.2) as usize;
+        for _ in 0..count {
+            // Distance in from the nearest edge: mostly close to it, a few further in.
+            let inset = -(1.0 - rng.next()).ln() * short * 0.045;
+            if inset > short * 0.35 {
+                continue;
+            }
+            let (x, y) = match (rng.next() * 4.0) as u32 {
+                0 => (rng.range(0.0, width), inset),
+                1 => (rng.range(0.0, width), height - inset),
+                2 => (inset, rng.range(0.0, height)),
+                _ => (width - inset, rng.range(0.0, height)),
+            };
+            // Crystals in the corners are nearer two edges: reach them first.
+            let edge = x.min(width - x).min(y).min(height - y);
+            let size = rng.range(3.0, 11.0) * (1.0 - edge / (short * 0.5)).max(0.35);
+            let turn = rng.range(0.0, PI / 3.0);
+            for arm in 0..6 {
+                let a = turn + arm as f64 * PI / 3.0;
+                let tip = (x + size * a.cos(), y + size * a.sin());
+                segs.push(Seg { a: (x, y), b: tip, d0: edge, len: size, class: 2 });
+                // A pair of tiny barbs halfway out.
+                let mid = (x + size * 0.55 * a.cos(), y + size * 0.55 * a.sin());
+                for side in [-1.0, 1.0] {
+                    let b = a + side * PI / 3.0;
+                    let bl = size * 0.32;
+                    segs.push(Seg {
+                        a: mid,
+                        b: (mid.0 + bl * b.cos(), mid.1 + bl * b.sin()),
+                        d0: edge + size * 0.55,
+                        len: bl,
+                        class: 2,
+                    });
+                }
+            }
+        }
+        let reach = segs.iter().map(|s| s.d0 + s.len).fold(0.0, f64::max);
+        Frost { size: (width, height), segs, reach, haze: 0.5 }
+    }
+
+    /// Big frost: branching crystals creeping in from every edge, longest in the corners.
     pub fn new(width: f64, height: f64, seed: u64) -> Frost {
         let mut rng = Rng(seed | 1);
         let mut segs = Vec::new();
@@ -75,7 +124,7 @@ impl Frost {
             }
         }
         let reach = segs.iter().map(|s| s.d0 + s.len).fold(0.0, f64::max);
-        Frost { size: (width, height), segs, reach }
+        Frost { size: (width, height), segs, reach, haze: 1.0 }
     }
 
     /// The frost at progress t (0..1), as an image the size of the screen.
@@ -91,9 +140,9 @@ impl Frost {
     fn draw(&self, t: f64) {
         let (w, h) = self.size;
         // A faint haze along the edges, thickening as the frost grows.
-        let haze = w.min(h) * 0.10 * t;
+        let haze = w.min(h) * 0.10 * t * self.haze.max(0.01);
         if haze > 1.0 {
-            let edge = NSColor::colorWithSRGBRed_green_blue_alpha(0.86, 0.93, 1.0, 0.22);
+            let edge = NSColor::colorWithSRGBRed_green_blue_alpha(0.86, 0.93, 1.0, 0.22 * self.haze);
             let clear = NSColor::colorWithSRGBRed_green_blue_alpha(0.86, 0.93, 1.0, 0.0);
             if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &edge, &clear) {
                 g.drawInRect_angle(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, haze)), 90.0);
@@ -157,7 +206,8 @@ fn grow(segs: &mut Vec<Seg>, rng: &mut Rng, root: (f64, f64), angle: f64, len: f
 pub fn render_frames(dir: &str, width: f64, height: f64) {
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
     use objc2_foundation::NSDictionary;
-    let frost = Rc::new(Frost::new(width, height, 0x5eed));
+    for (name, frost) in [("big", Frost::new(width, height, 0x5eed)), ("small", Frost::small(width, height, 0x5eed))] {
+    let frost = Rc::new(frost);
     for t in [0.15, 0.35, 0.6, 1.0] {
         let img = frost.image(t);
         let Some(tiff) = img.TIFFRepresentation() else { continue };
@@ -166,9 +216,10 @@ pub fn render_frames(dir: &str, width: f64, height: f64) {
             rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
         };
         if let Some(png) = png {
-            let path = format!("{dir}/frost-{:03}.png", (t * 100.0) as u32);
+            let path = format!("{dir}/frost-{name}-{:03}.png", (t * 100.0) as u32);
             let _ = std::fs::write(&path, png.to_vec());
             println!("{path}");
         }
+    }
     }
 }
