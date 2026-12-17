@@ -12,6 +12,7 @@ mod frost;
 mod overlay;
 mod recorder;
 mod screens;
+mod settings;
 
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -39,6 +40,7 @@ enum UserEvent {
     HotKey(GlobalHotKeyEvent),
     Menu(MenuEvent),
     Tray,
+    Settings(settings::Click),
 }
 
 /// What can cover the audience screen.
@@ -61,14 +63,6 @@ impl Action {
     }
 }
 
-/// The menu items of one image slot.
-struct ImageSlot {
-    digit: u8,
-    menu: Submenu,
-    show: MenuItem,
-    choose: MenuItem,
-    remove: MenuItem,
-}
 
 /// What a shortcut dialog edits.
 #[derive(Clone, Copy)]
@@ -88,13 +82,13 @@ struct App {
     tray: TrayIcon,
     freeze_item: MenuItem,
     blank_item: MenuItem,
-    images: Vec<ImageSlot>,
+    /// "Show picture N" items, one per number key.
+    image_items: Vec<(u8, MenuItem)>,
     display_menu: Submenu,
     display_items: Vec<(CheckMenuItem, String)>,
-    set_freeze_item: MenuItem,
-    set_blank_item: MenuItem,
-    set_images_item: MenuItem,
+    settings_item: MenuItem,
     quit_item: MenuItem,
+    settings: settings::Settings,
 }
 
 fn main() {
@@ -104,6 +98,13 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("--render-frost") {
         let dir = args.get(2).map(String::as_str).unwrap_or(".");
         frost::render_frames(dir, 1920.0, 1080.0);
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some("--render-settings") {
+        let mtm = MainThreadMarker::new().expect("main thread");
+        let _app = NSApplication::sharedApplication(mtm);
+        let path = args.get(2).map(String::as_str).unwrap_or("settings.png");
+        settings::Settings::new(mtm).render(&Config::load(), path);
         return;
     }
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -117,6 +118,10 @@ fn main() {
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
         let _ = proxy.lock().unwrap().send_event(UserEvent::Menu(e));
     })));
+    let proxy = Mutex::new(event_loop.create_proxy());
+    settings::on_click(move |c| {
+        let _ = proxy.lock().unwrap().send_event(UserEvent::Settings(c));
+    });
     let proxy = Mutex::new(event_loop.create_proxy());
     TrayIconEvent::set_event_handler(Some(move |_e| {
         let _ = proxy.lock().unwrap().send_event(UserEvent::Tray);
@@ -147,23 +152,17 @@ impl App {
 
         let freeze_item = MenuItem::new("Freeze audience screen", true, None);
         let blank_item = MenuItem::new("Blank audience screen", true, None);
-        let images_menu = Submenu::new("Images", true);
-        let images: Vec<ImageSlot> = DIGITS
+        let images_menu = Submenu::new("Show picture", true);
+        let image_items: Vec<(u8, MenuItem)> = DIGITS
             .iter()
             .map(|&digit| {
-                let show = MenuItem::new("Show", true, None);
-                let choose = MenuItem::new("Choose picture…", true, None);
-                let remove = MenuItem::new("Remove", true, None);
-                let menu = Submenu::with_items(format!("{digit}"), true, &[&show, &choose, &remove])
-                    .expect("menu");
-                images_menu.append(&menu).expect("menu");
-                ImageSlot { digit, menu, show, choose, remove }
+                let item = MenuItem::new(format!("{digit}"), true, None);
+                images_menu.append(&item).expect("menu");
+                (digit, item)
             })
             .collect();
         let display_menu = Submenu::new("Audience display", true);
-        let set_freeze_item = MenuItem::new("Freeze shortcut…", true, None);
-        let set_blank_item = MenuItem::new("Blank shortcut…", true, None);
-        let set_images_item = MenuItem::new("Image shortcuts…", true, None);
+        let settings_item = MenuItem::new("Settings…", true, None);
         let quit_item = MenuItem::new("Quit screenfreeze", true, None);
 
         let menu = Menu::new();
@@ -173,10 +172,7 @@ impl App {
             &images_menu,
             &PredefinedMenuItem::separator(),
             &display_menu,
-            &PredefinedMenuItem::separator(),
-            &set_freeze_item,
-            &set_blank_item,
-            &set_images_item,
+            &settings_item,
             &PredefinedMenuItem::separator(),
             &quit_item,
         ])
@@ -198,13 +194,12 @@ impl App {
             tray,
             freeze_item,
             blank_item,
-            images,
+            image_items,
             display_menu,
             display_items: Vec::new(),
-            set_freeze_item,
-            set_blank_item,
-            set_images_item,
+            settings_item,
             quit_item,
+            settings: settings::Settings::new(mtm),
         };
         app.set_status("snowflake", "");
         app.register_hotkeys();
@@ -231,6 +226,7 @@ impl App {
             }
             UserEvent::Tray => self.refresh_displays(),
             UserEvent::Menu(e) => return self.menu(e.id()),
+            UserEvent::Settings(click) => self.settings_click(click),
         }
         false
     }
@@ -240,24 +236,29 @@ impl App {
             self.toggle(Action::Freeze);
         } else if id == self.blank_item.id() {
             self.toggle(Action::Blank);
-        } else if id == self.set_freeze_item.id() {
-            self.edit_shortcut(ShortcutKind::Freeze);
-        } else if id == self.set_blank_item.id() {
-            self.edit_shortcut(ShortcutKind::Blank);
-        } else if id == self.set_images_item.id() {
-            self.edit_shortcut(ShortcutKind::ImageModifiers);
+        } else if id == self.settings_item.id() {
+            self.settings.show(&self.cfg);
         } else if id == self.quit_item.id() {
             self.overlay.hide();
             return true;
-        } else if let Some(slot) = self.images.iter().find(|s| {
-            s.show.id() == id || s.choose.id() == id || s.remove.id() == id
-        }) {
-            let digit = slot.digit;
-            if slot.show.id() == id {
-                self.toggle(Action::Image(digit));
-            } else if slot.choose.id() == id {
-                self.choose_image(digit);
-            } else {
+        } else if let Some(&(digit, _)) = self.image_items.iter().find(|(_, i)| i.id() == id) {
+            self.toggle(Action::Image(digit));
+        } else if let Some((_, name)) = self.display_items.iter().find(|(i, _)| i.id() == id) {
+            self.cfg.display = name.clone();
+            self.cfg.save();
+            self.refresh_displays();
+        }
+        false
+    }
+
+    fn settings_click(&mut self, click: settings::Click) {
+        use settings::Click;
+        match click {
+            Click::ChangeFreeze => self.edit_shortcut(ShortcutKind::Freeze),
+            Click::ChangeBlank => self.edit_shortcut(ShortcutKind::Blank),
+            Click::ChangeImageModifiers => self.edit_shortcut(ShortcutKind::ImageModifiers),
+            Click::ChooseImage(digit) => self.choose_image(digit),
+            Click::RemoveImage(digit) => {
                 if self.active == Some(Action::Image(digit)) {
                     self.set_off();
                 }
@@ -265,12 +266,7 @@ impl App {
                 self.cfg.save();
                 self.refresh_images();
             }
-        } else if let Some((_, name)) = self.display_items.iter().find(|(i, _)| i.id() == id) {
-            self.cfg.display = name.clone();
-            self.cfg.save();
-            self.refresh_displays();
         }
-        false
     }
 
     /// Show the action's overlay, or lift it when that action is already showing.
@@ -413,10 +409,6 @@ impl App {
 
         self.freeze_item.set_accelerator(accel(&self.cfg.freeze_shortcut)).ok();
         self.blank_item.set_accelerator(accel(&self.cfg.blank_shortcut)).ok();
-        self.set_freeze_item.set_text(format!("Freeze shortcut: {}…", pretty(&self.cfg.freeze_shortcut)));
-        self.set_blank_item.set_text(format!("Blank shortcut: {}…", pretty(&self.cfg.blank_shortcut)));
-        self.set_images_item
-            .set_text(format!("Image shortcuts: {}1 … {}0…", pretty(&self.cfg.image_modifiers), pretty(&self.cfg.image_modifiers)));
         self.refresh_images();
         if !problems.is_empty() {
             self.alert("Shortcut not available", &problems.join("\n"));
@@ -486,10 +478,11 @@ impl App {
         }
     }
 
+    /// Update the menu's picture list and the Settings window.
     fn refresh_images(&self) {
-        for slot in &self.images {
-            let shortcut = pretty(&self.cfg.image_shortcut(slot.digit));
-            let path = self.cfg.image(slot.digit);
+        for (digit, item) in &self.image_items {
+            let shortcut = pretty(&self.cfg.image_shortcut(*digit));
+            let path = self.cfg.image(*digit);
             let name = path
                 .map(|p| {
                     std::path::Path::new(p)
@@ -498,11 +491,10 @@ impl App {
                         .unwrap_or_else(|| p.to_string())
                 })
                 .unwrap_or_else(|| "no picture".to_string());
-            slot.menu.set_text(format!("{shortcut}   {name}"));
-            slot.show.set_enabled(path.is_some());
-            slot.remove.set_enabled(path.is_some());
-            slot.choose.set_text(if path.is_some() { "Change picture…" } else { "Choose picture…" });
+            item.set_text(format!("{shortcut}   {name}"));
+            item.set_enabled(path.is_some());
         }
+        self.settings.refresh(&self.cfg);
     }
 
     /// Rebuild the display list; projectors come and go during a course day.

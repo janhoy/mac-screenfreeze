@@ -29,15 +29,15 @@ The first time, macOS asks for **Screen Recording** permission, which Freeze nee
 its snapshot (System Settings → Privacy & Security → Screen & System Audio Recording). To
 start screenfreeze with your Mac, add it under System Settings → General → Login Items.
 
-## Settings
+## Menu and settings
 
-Everything is in the ❄︎ menu:
+The ❄︎ menu has Freeze, Blank, **Show picture** (one entry per number key), **Audience
+display** (Automatic picks the external display, or choose one by name), and **Settings…**.
 
-- **Images**: a picture for each number key: show, change or remove it. A number key with
-  no picture asks for one the first time you press it.
-- **Audience display**: Automatic picks the external display; or choose one by name.
-- **Freeze / Blank shortcut…**: press the new key combination and click Save.
-- **Image shortcuts…**: press the modifiers you want with any number key.
+The Settings window holds the rest: change the Freeze and Blank shortcuts or the modifiers
+for the number keys by pressing the new combination, and choose, change or remove the
+picture on each number key. A number key with no picture asks for one the first time you
+press it.
 
 The default shortcuts are free on a stock Mac and stay clear of presentation tools, which
 use plain keys and Shift+key. With only one display connected, screenfreeze tells you so
