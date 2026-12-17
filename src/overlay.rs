@@ -187,7 +187,8 @@ impl Overlay {
                 unsafe { timer.as_ref() }.invalidate();
             }
         });
-        let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 30.0, true, &block) };
+        let fps = if small { 60.0 } else { 30.0 };
+        let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / fps, true, &block) };
         *self.timer.borrow_mut() = Some(timer);
     }
 

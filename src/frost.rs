@@ -5,13 +5,17 @@
 //! longest reach, so the frost grows inward from all sides.
 
 use std::f64::consts::PI;
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2::AllocAnyThread;
-use objc2_app_kit::{NSBezierPath, NSColor, NSGradient, NSImage, NSLineCapStyle};
+use objc2_app_kit::{
+    NSBezierPath, NSColor, NSCompositingOperation, NSGradient, NSGraphicsContext, NSImage, NSLineCapStyle,
+    NSWindingRule,
+};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 struct Seg {
@@ -32,6 +36,9 @@ pub struct Frost {
     haze: f64,
     /// Hair-thin strokes, for the fine frost.
     fine: bool,
+    /// The fine frost, fully grown. It has too many strokes to redraw every frame, so it
+    /// is drawn once (NSImage caches the result) and revealed from the edges inward.
+    grown: OnceCell<Retained<NSImage>>,
 }
 
 /// A small deterministic random generator; good enough for crystals.
@@ -74,11 +81,13 @@ impl Frost {
                 let len = cm * rng.range(0.4, 2.0) * (1.0 + 1.8 * corner * corner);
                 let angle = inward + rng.range(-1.1, 1.1);
                 fern(&mut segs, &mut rng, root, angle, len, 0.0, cm, true);
-                s += cm * rng.range(0.25, 0.6);
+                s += cm * rng.range(0.55, 1.2);
             }
         }
-        let reach = segs.iter().map(|s| s.d0 + s.len).fold(0.0, f64::max);
-        Frost { size: (width, height), segs, reach, haze: 0.35, fine: true }
+        // Revealed by distance from the frame, so reach is the deepest point of any strand.
+        let inset = |p: (f64, f64)| p.0.min(width - p.0).min(p.1).min(height - p.1);
+        let reach = segs.iter().map(|s| inset(s.a).max(inset(s.b))).fold(0.0, f64::max);
+        Frost { size: (width, height), segs, reach, haze: 0.3, fine: true, grown: OnceCell::new() }
     }
 
     /// Big frost: branching crystals creeping in from every edge, longest in the corners.
@@ -111,7 +120,7 @@ impl Frost {
             }
         }
         let reach = segs.iter().map(|s| s.d0 + s.len).fold(0.0, f64::max);
-        Frost { size: (width, height), segs, reach, haze: 1.0, fine: false }
+        Frost { size: (width, height), segs, reach, haze: 1.0, fine: false, grown: OnceCell::new() }
     }
 
     /// The frost at progress t (0..1), as an image the size of the screen.
@@ -124,7 +133,7 @@ impl Frost {
         NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(self.size.0, self.size.1), false, &handler)
     }
 
-    fn draw(&self, t: f64) {
+    fn draw(self: &Rc<Self>, t: f64) {
         let (w, h) = self.size;
         // A faint haze along the edges, thickening as the frost grows.
         let haze = w.min(h) * 0.10 * t * self.haze.max(0.01);
@@ -139,7 +148,44 @@ impl Frost {
             }
         }
 
-        let limit = t * self.reach;
+        if self.fine {
+            let grown = self.grown.get_or_init(|| {
+                let frost = self.clone();
+                let handler = RcBlock::new(move |_r: NSRect| -> Bool {
+                    frost.strokes(f64::INFINITY);
+                    Bool::YES
+                });
+                NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(w, h), false, &handler)
+            });
+            // Reveal from the frame inward, with a soft inner edge: three rings of
+            // decreasing strength. At t = 1 the full-strength ring covers everything.
+            let soft = self.reach * 0.3;
+            let band = t * (self.reach + soft);
+            let full = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w, h));
+            let inset = |d: f64| {
+                NSRect::new(NSPoint::new(d, d), NSSize::new((w - 2.0 * d).max(0.0), (h - 2.0 * d).max(0.0)))
+            };
+            let rings = [(0.0, band - soft, 1.0), (band - soft, band - soft * 0.5, 0.6), (band - soft * 0.5, band, 0.25)];
+            for (lo, hi, alpha) in rings {
+                let (lo, hi) = (lo.max(0.0), hi.max(0.0));
+                if hi <= lo {
+                    continue;
+                }
+                NSGraphicsContext::saveGraphicsState_class();
+                let ring = NSBezierPath::bezierPathWithRect(inset(lo));
+                ring.appendBezierPathWithRect(inset(hi));
+                ring.setWindingRule(NSWindingRule::EvenOdd);
+                ring.addClip();
+                grown.drawInRect_fromRect_operation_fraction(full, NSRect::ZERO, NSCompositingOperation::SourceOver, alpha);
+                NSGraphicsContext::restoreGraphicsState_class();
+            }
+            return;
+        }
+        self.strokes(t * self.reach);
+    }
+
+    /// Stroke every segment up to `limit` along its crystal.
+    fn strokes(&self, limit: f64) {
         // Each class is stroked twice: a soft steel-blue edge, so the frost shows on light
         // slides too, then the icy white crystal on top.
         let styles = if self.fine {
@@ -173,7 +219,7 @@ fn fern(segs: &mut Vec<Seg>, rng: &mut Rng, root: (f64, f64), angle: f64, len: f
     let step = cm * 0.12;
     let mut p = root;
     let mut a = angle;
-    let mut bend = rng.range(-0.06, 0.06);
+    let mut bend = rng.range(-0.03, 0.03);
     let mut d = 0.0;
     let mut next_barb = rng.range(0.1, 0.25) * cm;
     while d < len {
@@ -182,12 +228,12 @@ fn fern(segs: &mut Vec<Seg>, rng: &mut Rng, root: (f64, f64), angle: f64, len: f
         segs.push(Seg { a: p, b: q, d0: d0 + d, len: l, class: 0 });
         p = q;
         d += l;
-        bend = (bend + rng.range(-0.04, 0.04)).clamp(-0.12, 0.12);
+        bend = (bend + rng.range(-0.02, 0.02)).clamp(-0.05, 0.05);
         a += bend;
         if d >= next_barb {
             let left = 1.0 - d / len;
             for side in [-1.0, 1.0] {
-                if rng.next() < 0.8 {
+                if rng.next() < 0.6 {
                     let b = a + side * rng.range(0.55, 0.8);
                     let bl = cm * rng.range(0.08, 0.26) * (0.25 + left);
                     segs.push(Seg {
@@ -199,7 +245,7 @@ fn fern(segs: &mut Vec<Seg>, rng: &mut Rng, root: (f64, f64), angle: f64, len: f
                     });
                 }
             }
-            next_barb = d + rng.range(0.08, 0.18) * cm;
+            next_barb = d + rng.range(0.13, 0.26) * cm;
             if fork && left > 0.3 && rng.next() < 0.1 {
                 let side = if rng.next() < 0.5 { -1.0 } else { 1.0 };
                 let turn = side * rng.range(0.5, 0.9);
