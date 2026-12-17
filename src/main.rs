@@ -1,12 +1,14 @@
 //! screenfreeze: a tiny macOS menu-bar app that freezes or blanks the audience screen.
 //!
 //! Freeze takes a snapshot of the audience display and shows it full-screen on top of
-//! everything there, so the presenter can keep working (switch decks, leave the
-//! presentation, open a terminal) without the audience seeing it. Blank does the same
-//! with plain black, and Image with a picture chosen in the menu. Each has a global,
-//! configurable shortcut; pressing it again lifts the overlay.
+//! everything there, with frost creeping in from the edges, so the presenter can keep
+//! working (switch decks, leave the presentation, open a terminal) without the audience
+//! seeing it. Blank shows black with a flashlight resting in the corner, and the number
+//! keys show up to ten pictures chosen in the menu. Every shortcut is configurable;
+//! pressing it again lifts the overlay.
 
 mod config;
+mod frost;
 mod overlay;
 mod recorder;
 mod screens;
@@ -18,17 +20,17 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSAlert, NSApplication, NSOpenPanel};
+use objc2_app_kit::{NSAlert, NSApplication, NSImage, NSOpenPanel, NSScreen};
 use objc2_foundation::{NSArray, NSString};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 use tray_icon::menu::accelerator::Accelerator;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use config::Config;
-use overlay::Overlay;
+use config::{Config, DIGITS};
+use overlay::{Content, Overlay};
 
 /// Menu-bar point size of the status icon; the menu bar's own glyphs are about 13pt.
 const ICON_POINTS: f64 = 18.0;
@@ -44,59 +46,66 @@ enum UserEvent {
 enum Action {
     Freeze,
     Blank,
-    Image,
+    /// The picture on this number key.
+    Image(u8),
 }
-
-const ACTIONS: [Action; 3] = [Action::Freeze, Action::Blank, Action::Image];
 
 impl Action {
-    fn name(self) -> &'static str {
-        match self {
-            Action::Freeze => "Freeze",
-            Action::Blank => "Blank",
-            Action::Image => "Image",
-        }
-    }
-    fn menu_label(self) -> &'static str {
-        match self {
-            Action::Freeze => "Freeze audience screen",
-            Action::Blank => "Blank audience screen (black)",
-            Action::Image => "Show image on audience screen",
-        }
-    }
     /// SF Symbol and label shown in the menu bar while this action is up.
-    fn status(self) -> (&'static str, &'static str) {
+    fn status(self) -> (&'static str, String) {
         match self {
-            Action::Freeze => ("snowflake", "FROZEN"),
-            Action::Blank => ("rectangle.fill", "BLANK"),
-            Action::Image => ("photo.fill", "IMAGE"),
+            Action::Freeze => ("snowflake", "FROZEN".into()),
+            Action::Blank => ("flashlight.on.fill", "BLANK".into()),
+            Action::Image(d) => ("photo.fill", format!("IMAGE {d}")),
         }
     }
 }
 
-/// The menu item and the registered hotkey of one action.
-struct Slot {
-    action: Action,
-    item: MenuItem,
-    set_item: MenuItem,
-    hotkey: Option<HotKey>,
+/// The menu items of one image slot.
+struct ImageSlot {
+    digit: u8,
+    menu: Submenu,
+    show: MenuItem,
+    choose: MenuItem,
+    remove: MenuItem,
+}
+
+/// What a shortcut dialog edits.
+#[derive(Clone, Copy)]
+enum ShortcutKind {
+    Freeze,
+    Blank,
+    ImageModifiers,
 }
 
 struct App {
     mtm: MainThreadMarker,
     cfg: Config,
     hotkeys: GlobalHotKeyManager,
-    slots: Vec<Slot>,
+    registered: Vec<(HotKey, Action)>,
     overlay: Overlay,
     active: Option<Action>,
     tray: TrayIcon,
+    freeze_item: MenuItem,
+    blank_item: MenuItem,
+    images: Vec<ImageSlot>,
     display_menu: Submenu,
     display_items: Vec<(CheckMenuItem, String)>,
-    image_choose_item: MenuItem,
+    set_freeze_item: MenuItem,
+    set_blank_item: MenuItem,
+    set_images_item: MenuItem,
     quit_item: MenuItem,
 }
 
 fn main() {
+    // `screenfreeze --render-frost DIR` writes frost frames as PNGs, to check the look
+    // without a second display.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--render-frost") {
+        let dir = args.get(2).map(String::as_str).unwrap_or(".");
+        frost::render_frames(dir, 1920.0, 1080.0);
+        return;
+    }
     let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     event_loop.set_activation_policy(ActivationPolicy::Accessory);
 
@@ -136,34 +145,42 @@ impl App {
         let mtm = MainThreadMarker::new().expect("main thread");
         let cfg = Config::load();
 
-        let slots: Vec<Slot> = ACTIONS
+        let freeze_item = MenuItem::new("Freeze audience screen", true, None);
+        let blank_item = MenuItem::new("Blank audience screen", true, None);
+        let images_menu = Submenu::new("Images", true);
+        let images: Vec<ImageSlot> = DIGITS
             .iter()
-            .map(|&action| Slot {
-                action,
-                item: MenuItem::new(action.menu_label(), true, None),
-                set_item: MenuItem::new(format!("{} shortcut…", action.name()), true, None),
-                hotkey: None,
+            .map(|&digit| {
+                let show = MenuItem::new("Show", true, None);
+                let choose = MenuItem::new("Choose picture…", true, None);
+                let remove = MenuItem::new("Remove", true, None);
+                let menu = Submenu::with_items(format!("{digit}"), true, &[&show, &choose, &remove])
+                    .expect("menu");
+                images_menu.append(&menu).expect("menu");
+                ImageSlot { digit, menu, show, choose, remove }
             })
             .collect();
         let display_menu = Submenu::new("Audience display", true);
-        let image_choose_item = MenuItem::new("Choose image…", true, None);
+        let set_freeze_item = MenuItem::new("Freeze shortcut…", true, None);
+        let set_blank_item = MenuItem::new("Blank shortcut…", true, None);
+        let set_images_item = MenuItem::new("Image shortcuts…", true, None);
         let quit_item = MenuItem::new("Quit screenfreeze", true, None);
 
         let menu = Menu::new();
-        for slot in &slots {
-            menu.append(&slot.item).expect("menu");
-        }
         menu.append_items(&[
+            &freeze_item,
+            &blank_item,
+            &images_menu,
             &PredefinedMenuItem::separator(),
             &display_menu,
-            &image_choose_item,
             &PredefinedMenuItem::separator(),
+            &set_freeze_item,
+            &set_blank_item,
+            &set_images_item,
+            &PredefinedMenuItem::separator(),
+            &quit_item,
         ])
         .expect("menu");
-        for slot in &slots {
-            menu.append(&slot.set_item).expect("menu");
-        }
-        menu.append_items(&[&PredefinedMenuItem::separator(), &quit_item]).expect("menu");
 
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
@@ -175,19 +192,24 @@ impl App {
             mtm,
             cfg,
             hotkeys: GlobalHotKeyManager::new().expect("hotkey manager"),
-            slots,
+            registered: Vec::new(),
             overlay: Overlay::new(mtm),
             active: None,
             tray,
+            freeze_item,
+            blank_item,
+            images,
             display_menu,
             display_items: Vec::new(),
-            image_choose_item,
+            set_freeze_item,
+            set_blank_item,
+            set_images_item,
             quit_item,
         };
         app.set_status("snowflake", "");
         app.register_hotkeys();
         app.refresh_displays();
-        app.refresh_image_menu();
+        app.refresh_images();
 
         if !screens::has_capture_permission() {
             // Ask up front, so the first Freeze in front of a class works.
@@ -203,31 +225,50 @@ impl App {
                 if e.state() != HotKeyState::Pressed {
                     return false;
                 }
-                let hit = self.slots.iter().find(|s| s.hotkey.map(|h| h.id()) == Some(e.id()));
-                if let Some(action) = hit.map(|s| s.action) {
+                if let Some(&(_, action)) = self.registered.iter().find(|(h, _)| h.id() == e.id()) {
                     self.toggle(action);
                 }
             }
             UserEvent::Tray => self.refresh_displays(),
-            UserEvent::Menu(e) => {
-                let id = e.id();
-                if let Some(action) = self.slots.iter().find(|s| s.item.id() == id).map(|s| s.action) {
-                    self.toggle(action);
-                } else if let Some(action) =
-                    self.slots.iter().find(|s| s.set_item.id() == id).map(|s| s.action)
-                {
-                    self.edit_shortcut(action);
-                } else if id == self.image_choose_item.id() {
-                    self.choose_image();
-                } else if id == self.quit_item.id() {
-                    self.overlay.hide();
-                    return true;
-                } else if let Some((_, name)) = self.display_items.iter().find(|(i, _)| i.id() == id) {
-                    self.cfg.display = name.clone();
-                    self.cfg.save();
-                    self.refresh_displays();
+            UserEvent::Menu(e) => return self.menu(e.id()),
+        }
+        false
+    }
+
+    fn menu(&mut self, id: &MenuId) -> bool {
+        if id == self.freeze_item.id() {
+            self.toggle(Action::Freeze);
+        } else if id == self.blank_item.id() {
+            self.toggle(Action::Blank);
+        } else if id == self.set_freeze_item.id() {
+            self.edit_shortcut(ShortcutKind::Freeze);
+        } else if id == self.set_blank_item.id() {
+            self.edit_shortcut(ShortcutKind::Blank);
+        } else if id == self.set_images_item.id() {
+            self.edit_shortcut(ShortcutKind::ImageModifiers);
+        } else if id == self.quit_item.id() {
+            self.overlay.hide();
+            return true;
+        } else if let Some(slot) = self.images.iter().find(|s| {
+            s.show.id() == id || s.choose.id() == id || s.remove.id() == id
+        }) {
+            let digit = slot.digit;
+            if slot.show.id() == id {
+                self.toggle(Action::Image(digit));
+            } else if slot.choose.id() == id {
+                self.choose_image(digit);
+            } else {
+                if self.active == Some(Action::Image(digit)) {
+                    self.set_off();
                 }
+                self.cfg.set_image(digit, None);
+                self.cfg.save();
+                self.refresh_images();
             }
+        } else if let Some((_, name)) = self.display_items.iter().find(|(i, _)| i.id() == id) {
+            self.cfg.display = name.clone();
+            self.cfg.save();
+            self.refresh_displays();
         }
         false
     }
@@ -239,58 +280,59 @@ impl App {
             self.set_off();
             return;
         }
-        let image = match action {
-            Action::Blank => None,
-            Action::Image => match self.image() {
+        let picture = match action {
+            Action::Image(digit) => match self.image(digit) {
                 Some(img) => Some(img),
                 None => return,
             },
-            Action::Freeze => {
-                if !screens::has_capture_permission() {
-                    screens::request_capture_permission();
-                    self.alert(
-                        "Screen Recording permission needed",
-                        "Freeze takes a snapshot of the audience screen. Allow screenfreeze under \
-                         System Settings → Privacy & Security → Screen & System Audio Recording, \
-                         then quit and start screenfreeze again.",
-                    );
-                    return;
-                }
-                None
+            Action::Freeze if !screens::has_capture_permission() => {
+                screens::request_capture_permission();
+                self.alert(
+                    "Screen Recording permission needed",
+                    "Freeze takes a snapshot of the audience screen. Allow screenfreeze under \
+                     System Settings → Privacy & Security → Screen & System Audio Recording, \
+                     then quit and start screenfreeze again.",
+                );
+                return;
             }
+            _ => None,
         };
         let Some(screen) = self.audience_screen() else { return };
-        let image = if action == Action::Freeze {
-            // Take the overlay away first, so the snapshot shows what is really there.
-            self.overlay.hide();
-            match screens::capture(&screen) {
-                Ok(img) => Some(img),
-                Err(msg) => {
-                    self.set_off();
-                    self.alert("Could not take a snapshot", &msg);
-                    return;
+        match action {
+            Action::Freeze => {
+                // Take the overlay away first, so the snapshot shows what is really there.
+                self.overlay.hide();
+                match screens::capture(&screen) {
+                    Ok(img) => self.overlay.show(&screen, Content::Frozen(&img)),
+                    Err(msg) => {
+                        self.set_off();
+                        self.alert("Could not take a snapshot", &msg);
+                        return;
+                    }
                 }
             }
-        } else {
-            image
-        };
-        self.overlay.show(&screen, image.as_deref());
+            Action::Blank => self.overlay.show(&screen, Content::Blank),
+            Action::Image(_) => {
+                let img = picture.expect("loaded above");
+                self.overlay.show(&screen, Content::Image(&img));
+            }
+        }
         self.active = Some(action);
         let (symbol, label) = action.status();
-        self.set_status(symbol, label);
+        self.set_status(symbol, &label);
     }
 
-    /// The image for the Image action; asks for one the first time.
-    fn image(&mut self) -> Option<Retained<objc2_app_kit::NSImage>> {
-        if let Some(img) = self.cfg.image.as_deref().and_then(overlay::load_image) {
+    /// The picture on a number key; asks for one when the key has none yet.
+    fn image(&mut self, digit: u8) -> Option<Retained<NSImage>> {
+        if let Some(img) = self.cfg.image(digit).and_then(overlay::load_image) {
             return Some(img);
         }
-        self.choose_image();
-        self.cfg.image.as_deref().and_then(overlay::load_image)
+        self.choose_image(digit);
+        self.cfg.image(digit).and_then(overlay::load_image)
     }
 
     /// The audience display, or a message saying why there is none.
-    fn audience_screen(&mut self) -> Option<Retained<objc2_app_kit::NSScreen>> {
+    fn audience_screen(&mut self) -> Option<Retained<NSScreen>> {
         let screen = screens::audience_screen(self.mtm, &self.cfg.display);
         if screen.is_none() {
             self.set_off();
@@ -312,7 +354,7 @@ impl App {
 
     /// Show an SF Symbol, larger than the menu bar's text, and an optional label.
     fn set_status(&self, symbol: &str, label: &str) {
-        use objc2_app_kit::{NSCellImagePosition, NSFontWeightMedium, NSImage, NSImageSymbolConfiguration};
+        use objc2_app_kit::{NSCellImagePosition, NSFontWeightMedium, NSImageSymbolConfiguration};
         let Some(item) = self.tray.ns_status_item() else { return };
         let Some(button) = item.button(self.mtm) else { return };
         let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(ICON_POINTS, unsafe {
@@ -333,69 +375,83 @@ impl App {
     }
 
     fn unregister_hotkeys(&mut self) {
-        for slot in &mut self.slots {
-            if let Some(h) = slot.hotkey.take() {
-                let _ = self.hotkeys.unregister(h);
-            }
+        for (h, _) in self.registered.drain(..) {
+            let _ = self.hotkeys.unregister(h);
         }
     }
 
     fn register_hotkeys(&mut self) {
         self.unregister_hotkeys();
         let mut problems = Vec::new();
-        for i in 0..self.slots.len() {
-            let action = self.slots[i].action;
-            let spec = self.cfg.shortcut(action.name()).to_string();
-            let hotkey = self.register_one(&spec, action.name(), &mut problems);
-            let slot = &mut self.slots[i];
-            slot.hotkey = hotkey;
-            slot.item.set_accelerator(accel(&spec)).ok();
-            slot.set_item.set_text(format!("{} shortcut: {}…", action.name(), pretty(&spec)));
+        let mut wanted = vec![
+            (self.cfg.freeze_shortcut.clone(), Action::Freeze),
+            (self.cfg.blank_shortcut.clone(), Action::Blank),
+        ];
+        for digit in DIGITS {
+            wanted.push((self.cfg.image_shortcut(digit), Action::Image(digit)));
         }
+        for (spec, action) in wanted {
+            match HotKey::from_str(&spec) {
+                Ok(h) => match self.hotkeys.register(h) {
+                    Ok(()) => self.registered.push((h, action)),
+                    Err(e) => problems.push(format!("{} is taken by another app ({e})", pretty(&spec))),
+                },
+                Err(e) => problems.push(format!("\"{spec}\" is not a valid shortcut: {e}")),
+            }
+        }
+
+        self.freeze_item.set_accelerator(accel(&self.cfg.freeze_shortcut)).ok();
+        self.blank_item.set_accelerator(accel(&self.cfg.blank_shortcut)).ok();
+        self.set_freeze_item.set_text(format!("Freeze shortcut: {}…", pretty(&self.cfg.freeze_shortcut)));
+        self.set_blank_item.set_text(format!("Blank shortcut: {}…", pretty(&self.cfg.blank_shortcut)));
+        self.set_images_item
+            .set_text(format!("Image shortcuts: {}1 … {}0…", pretty(&self.cfg.image_modifiers), pretty(&self.cfg.image_modifiers)));
+        self.refresh_images();
         if !problems.is_empty() {
             self.alert("Shortcut not available", &problems.join("\n"));
         }
     }
 
-    fn register_one(&self, spec: &str, what: &str, problems: &mut Vec<String>) -> Option<HotKey> {
-        match HotKey::from_str(spec) {
-            Ok(h) => match self.hotkeys.register(h) {
-                Ok(()) => Some(h),
-                Err(e) => {
-                    problems.push(format!("{what} shortcut {} could not be registered: {e}", pretty(spec)));
-                    None
-                }
-            },
-            Err(e) => {
-                problems.push(format!("{what} shortcut \"{spec}\" is not valid: {e}"));
-                None
-            }
-        }
-    }
-
-    fn edit_shortcut(&mut self, action: Action) {
-        let current = self.cfg.shortcut(action.name()).to_string();
-        let info = "Press the new key combination now, then Save.\n\n\
-             Use at least one of ⌃ Control, ⌥ Option or ⌘ Command (or a function key). \
-             Plain keys and Shift+key are left out: the slide decks use those.";
+    fn edit_shortcut(&mut self, kind: ShortcutKind) {
+        let (title, info, current) = match kind {
+            ShortcutKind::Freeze => ("Freeze shortcut", SHORTCUT_INFO.to_string(), self.cfg.freeze_shortcut.clone()),
+            ShortcutKind::Blank => ("Blank shortcut", SHORTCUT_INFO.to_string(), self.cfg.blank_shortcut.clone()),
+            ShortcutKind::ImageModifiers => (
+                "Image shortcuts",
+                "Hold the modifier keys you want and press any number key, then Save. \
+                 Each number key then shows its own picture.\n\n\
+                 Use at least one of ⌃ Control, ⌥ Option or ⌘ Command."
+                    .to_string(),
+                self.cfg.image_shortcut(1),
+            ),
+        };
         // Let the current shortcuts reach this dialog instead of firing.
         self.unregister_hotkeys();
-        let answer = recorder::record(self.mtm, &format!("{} shortcut", action.name()), info, &current);
-        if let Some(answer) = answer {
-            if HotKey::from_str(&answer).is_ok() {
-                self.cfg.set_shortcut(action.name(), answer);
-                self.cfg.save();
+        let answer = recorder::record(self.mtm, title, &info, &current);
+        if let Some(answer) = answer.filter(|a| HotKey::from_str(a).is_ok()) {
+            match kind {
+                ShortcutKind::Freeze => self.cfg.freeze_shortcut = answer,
+                ShortcutKind::Blank => self.cfg.blank_shortcut = answer,
+                ShortcutKind::ImageModifiers => match answer.rsplit_once('+') {
+                    Some((mods, key)) if key.starts_with("Digit") => self.cfg.image_modifiers = mods.to_string(),
+                    _ => self.alert("Press a number key", "Image shortcuts are the modifiers plus a number key."),
+                },
             }
+            self.cfg.save();
         }
         self.register_hotkeys();
     }
 
-    fn choose_image(&mut self) {
+    fn choose_image(&mut self, digit: u8) {
         let panel = NSOpenPanel::openPanel(self.mtm);
         panel.setCanChooseFiles(true);
         panel.setCanChooseDirectories(false);
         panel.setAllowsMultipleSelection(false);
-        panel.setMessage(Some(&NSString::from_str("Choose the image to show on the audience screen")));
+        let message = format!(
+            "Choose the picture for {} on the audience screen",
+            pretty(&self.cfg.image_shortcut(digit))
+        );
+        panel.setMessage(Some(&NSString::from_str(&message)));
         let types: Vec<Retained<NSString>> = ["png", "jpg", "jpeg", "heic", "tiff", "gif", "pdf"]
             .iter()
             .map(|s| NSString::from_str(s))
@@ -410,27 +466,32 @@ impl App {
         if let Some(path) = url.and_then(|u| u.path()) {
             let path = path.to_string();
             if overlay::load_image(&path).is_none() {
-                self.alert("Could not open image", &path);
+                self.alert("Could not open picture", &path);
                 return;
             }
-            self.cfg.image = Some(path);
+            self.cfg.set_image(digit, Some(path));
             self.cfg.save();
-            self.refresh_image_menu();
+            self.refresh_images();
         }
     }
 
-    fn refresh_image_menu(&self) {
-        let label = match &self.cfg.image {
-            Some(p) => {
-                let name = std::path::Path::new(p)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| p.clone());
-                format!("Image: {name}…")
-            }
-            None => "Choose image…".to_string(),
-        };
-        self.image_choose_item.set_text(label);
+    fn refresh_images(&self) {
+        for slot in &self.images {
+            let shortcut = pretty(&self.cfg.image_shortcut(slot.digit));
+            let path = self.cfg.image(slot.digit);
+            let name = path
+                .map(|p| {
+                    std::path::Path::new(p)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| p.to_string())
+                })
+                .unwrap_or_else(|| "no picture".to_string());
+            slot.menu.set_text(format!("{shortcut}   {name}"));
+            slot.show.set_enabled(path.is_some());
+            slot.remove.set_enabled(path.is_some());
+            slot.choose.set_text(if path.is_some() { "Change picture…" } else { "Choose picture…" });
+        }
     }
 
     /// Rebuild the display list; projectors come and go during a course day.
@@ -462,6 +523,10 @@ impl App {
         alert.runModal();
     }
 }
+
+const SHORTCUT_INFO: &str = "Press the new key combination now, then Save.\n\n\
+     Use at least one of ⌃ Control, ⌥ Option or ⌘ Command (or a function key). \
+     Plain keys and Shift+key are left out: the slide decks use those.";
 
 fn accel(spec: &str) -> Option<Accelerator> {
     Accelerator::from_str(spec).ok()

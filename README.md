@@ -11,12 +11,13 @@ the audience only sees what you let them see.
 
 | Action | Default shortcut | The audience sees |
 | ------ | ---------------- | ----------------- |
-| Freeze | `⌃⌥⌘F` | a still snapshot of what was on their screen |
-| Blank  | `⌃⌥⌘B` | black |
-| Image  | `⌃⌥⌘I` | a picture you choose, such as a logo or a break slide |
+| Freeze | `⌃⌥⌘F` | a still snapshot of their screen, with frost creeping in from the edges |
+| Blank  | `⌃⌥⌘B` | black, with an old flashlight resting in the corner |
+| Images | `⌃⌥⌘1` … `⌃⌥⌘0` | one of up to ten pictures you choose: a logo, a break slide, "questions?" |
 
-Press the same shortcut again to give the screen back. While an overlay is up the menu-bar icon
-changes and reads FROZEN, BLANK or IMAGE, so you always know what the room sees.
+Press the same shortcut again to give the screen back; another shortcut switches straight
+to that one. While an overlay is up the menu-bar icon changes and reads FROZEN, BLANK or
+IMAGE, so you always know what the room sees.
 
 ## Install
 
@@ -32,9 +33,11 @@ start screenfreeze with your Mac, add it under System Settings → General → L
 
 Everything is in the ❄︎ menu:
 
+- **Images**: a picture for each number key: show, change or remove it. A number key with
+  no picture asks for one the first time you press it.
 - **Audience display**: Automatic picks the external display; or choose one by name.
-- **Choose image…**: the picture for Image.
-- **Freeze / Blank / Image shortcut…**: press the new key combination and click Save.
+- **Freeze / Blank shortcut…**: press the new key combination and click Save.
+- **Image shortcuts…**: press the modifiers you want with any number key.
 
 The default shortcuts are free on a stock Mac and stay clear of presentation tools, which
 use plain keys and Shift+key. With only one display connected, screenfreeze tells you so
@@ -52,6 +55,7 @@ make run        # build a signed app in dist/ and start it
 make dmg        # signed disk image in dist/
 make notarize   # notarize and staple the disk image
 make release    # notarize, then publish the disk image as a GitHub release
+make preview    # render frost frames into dist/, to check the look without a projector
 ```
 
 Signing uses the **Developer ID Application** certificate in your keychain for `TEAM_ID`

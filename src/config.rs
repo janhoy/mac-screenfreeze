@@ -1,27 +1,33 @@
 //! Settings, kept in ~/Library/Application Support/screenfreeze/config.toml.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-/// ⌃⌥⌘F, ⌃⌥⌘B and ⌃⌥⌘I: free on a stock Mac, and the slide decks only use plain keys,
-/// Shift+key and Alt+Shift+key, so they never collide.
+/// ⌃⌥⌘F, ⌃⌥⌘B and ⌃⌥⌘ with a number key: free on a stock Mac, and the slide decks only
+/// use plain keys, Shift+key and Alt+Shift+key, so they never collide.
 pub const DEFAULT_FREEZE: &str = "ctrl+alt+cmd+F";
 pub const DEFAULT_BLANK: &str = "ctrl+alt+cmd+B";
-pub const DEFAULT_IMAGE: &str = "ctrl+alt+cmd+I";
+pub const DEFAULT_IMAGE_MODIFIERS: &str = "ctrl+alt+cmd";
 pub const AUTO: &str = "auto";
+/// Image slots in keyboard order.
+pub const DIGITS: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
     pub freeze_shortcut: String,
     pub blank_shortcut: String,
-    pub image_shortcut: String,
-    /// The picture the Image action shows.
-    #[serde(alias = "blank_image")]
-    pub image: Option<String>,
+    /// Held together with a number key to show that number's image.
+    pub image_modifiers: String,
     /// "auto", or the name of a display as macOS shows it.
     pub display: String,
+    /// Number key ("0" to "9") → image file.
+    pub images: BTreeMap<String, String>,
+    /// The single image of earlier versions; moved to number 1 on load.
+    #[serde(alias = "blank_image", skip_serializing)]
+    image: Option<String>,
 }
 
 impl Default for Config {
@@ -29,9 +35,10 @@ impl Default for Config {
         Config {
             freeze_shortcut: DEFAULT_FREEZE.into(),
             blank_shortcut: DEFAULT_BLANK.into(),
-            image_shortcut: DEFAULT_IMAGE.into(),
-            image: None,
+            image_modifiers: DEFAULT_IMAGE_MODIFIERS.into(),
             display: AUTO.into(),
+            images: BTreeMap::new(),
+            image: None,
         }
     }
 }
@@ -44,27 +51,16 @@ fn path() -> PathBuf {
 }
 
 impl Config {
-    pub fn shortcut(&self, action: &str) -> &str {
-        match action {
-            "Freeze" => &self.freeze_shortcut,
-            "Blank" => &self.blank_shortcut,
-            _ => &self.image_shortcut,
-        }
-    }
-
-    pub fn set_shortcut(&mut self, action: &str, spec: String) {
-        match action {
-            "Freeze" => self.freeze_shortcut = spec,
-            "Blank" => self.blank_shortcut = spec,
-            _ => self.image_shortcut = spec,
-        }
-    }
-
     pub fn load() -> Config {
-        std::fs::read_to_string(path())
+        let mut cfg: Config = std::fs::read_to_string(path())
             .ok()
             .and_then(|s| toml::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(old) = cfg.image.take() {
+            cfg.images.entry("1".into()).or_insert(old);
+            cfg.save();
+        }
+        cfg
     }
 
     pub fn save(&self) {
@@ -75,5 +71,20 @@ impl Config {
         if let Ok(s) = toml::to_string(self) {
             let _ = std::fs::write(p, s);
         }
+    }
+
+    pub fn image(&self, digit: u8) -> Option<&str> {
+        self.images.get(&digit.to_string()).map(|s| s.as_str())
+    }
+
+    pub fn set_image(&mut self, digit: u8, path: Option<String>) {
+        match path {
+            Some(p) => self.images.insert(digit.to_string(), p),
+            None => self.images.remove(&digit.to_string()),
+        };
+    }
+
+    pub fn image_shortcut(&self, digit: u8) -> String {
+        format!("{}+Digit{digit}", self.image_modifiers)
     }
 }

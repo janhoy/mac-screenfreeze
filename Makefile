@@ -17,7 +17,7 @@ DIST := dist
 APP  := $(DIST)/$(APP_NAME).app
 DMG  := $(DIST)/$(APP_NAME)-$(VERSION).dmg
 
-.PHONY: help build test run app dmg notarize release notary-setup icon clean
+.PHONY: help build test run preview app dmg notarize release notary-setup icon assets clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -76,6 +76,13 @@ icon: ## Rebuild packaging/AppIcon.icns from packaging/icon.svg (needs rsvg-conv
 	  rsvg-convert -w $$((s*2)) -h $$((s*2)) packaging/icon.svg -o "$(DIST)/AppIcon.iconset/icon_$${s}x$${s}@2x.png"; \
 	done
 	iconutil -c icns "$(DIST)/AppIcon.iconset" -o packaging/AppIcon.icns
+
+assets: ## Rebuild assets/flashlight.png from its SVG (needs rsvg-convert)
+	rsvg-convert -w 1400 -h 400 assets/flashlight.svg -o assets/flashlight.png
+
+preview: build ## Render frost frames into dist/ to check the look without a second display
+	mkdir -p "$(DIST)"
+	./target/debug/$(APP_NAME) --render-frost "$(DIST)"
 
 clean: ## Remove build output
 	$(CARGO) clean
