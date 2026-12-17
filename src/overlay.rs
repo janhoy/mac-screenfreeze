@@ -41,9 +41,8 @@ pub enum Content<'a> {
 /// How long Blank takes to fade to black.
 const FADE_SECONDS: f64 = 1.0;
 /// How long pulling down the roller blind takes.
-const BLIND_SECONDS: f64 = 1.0;
-/// Then how long the room takes to go dark, and how much of the blind can still be seen.
-const DARK_SECONDS: f64 = 0.7;
+const BLIND_SECONDS: f64 = 3.0;
+/// How much of the blind can still be seen once it is down and the room is dark.
 const DARK_ALPHA: f64 = 0.07;
 
 pub struct Overlay {
@@ -216,19 +215,17 @@ impl Overlay {
         let block = RcBlock::new(move |timer: NonNull<NSTimer>| {
             let t = started.elapsed().as_secs_f64();
             let p = (t / BLIND_SECONDS).min(1.0);
-            place(&fabric_view, blind::drop(p));
+            let down = blind::drop(p);
+            place(&fabric_view, down);
+            // Less and less light gets in as the blind comes down: the whole screen,
+            // blind included, darkens with it until only a trace of the blind is left.
+            let alpha = 1.0 - (1.0 - DARK_ALPHA) * down.min(1.0);
+            picture.setAlphaValue(alpha);
+            fabric_view.setAlphaValue(alpha);
+            cassette_view.setAlphaValue(alpha);
             if p >= 1.0 {
-                // The blind is closed: the picture behind it is gone, and with no light
-                // coming in, the blind itself fades almost to black.
                 picture.setAlphaValue(0.0);
-                let q = ((t - BLIND_SECONDS) / DARK_SECONDS).min(1.0);
-                let q = q * q * (3.0 - 2.0 * q);
-                let alpha = 1.0 - (1.0 - DARK_ALPHA) * q;
-                fabric_view.setAlphaValue(alpha);
-                cassette_view.setAlphaValue(alpha);
-                if q >= 1.0 {
-                    unsafe { timer.as_ref() }.invalidate();
-                }
+                unsafe { timer.as_ref() }.invalidate();
             }
         });
         let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) };
