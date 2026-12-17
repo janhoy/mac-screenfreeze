@@ -323,8 +323,10 @@ impl App {
             Action::Blank => {
                 // Fade from what the audience sees now: the overlay already up, or a
                 // fresh snapshot. Without Screen Recording permission, straight to black.
-                let start = self.overlay.picture().or_else(|| {
-                    if !screens::has_capture_permission() {
+                // Instant black needs no snapshot: skip the capture, it costs a moment.
+                let instant = self.cfg.blank_object == "instant";
+                let start = if instant { None } else { self.overlay.picture() }.or_else(|| {
+                    if instant || !screens::has_capture_permission() {
                         return None;
                     }
                     self.overlay.hide();
