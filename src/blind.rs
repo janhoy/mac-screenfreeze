@@ -1,4 +1,4 @@
-//! A roller blind for Blank: linen fabric with a weighted bottom rail, hanging from a
+//! A roller blind for Blank: grey blackout fabric with a weighted bottom rail, hanging from a
 //! cassette at the top of the screen. Drawn in code, so it is sharp at any size.
 
 use block2::RcBlock;
@@ -45,8 +45,8 @@ fn metal(r: NSRect) {
 /// of the image; shown bottom-aligned in a growing view, the blind seems to unroll.
 pub fn fabric(width: f64, height: f64) -> Retained<NSImage> {
     let handler = RcBlock::new(move |_r: NSRect| -> Bool {
-        // Linen, a touch warmer toward the bottom where the light from the room falls.
-        gradient(rect(0.0, 0.0, width, height), &rgb(0.80, 0.76, 0.68, 1.0), &rgb(0.86, 0.83, 0.77, 1.0), 90.0);
+        // Grey blackout fabric, a touch lighter toward the top.
+        gradient(rect(0.0, 0.0, width, height), &rgb(0.40, 0.41, 0.42, 1.0), &rgb(0.47, 0.48, 0.49, 1.0), 90.0);
         // The weave: faint horizontal and vertical threads.
         let weave = NSBezierPath::bezierPath();
         weave.setLineWidth(1.0);
@@ -66,7 +66,7 @@ pub fn fabric(width: f64, height: f64) -> Retained<NSImage> {
             warp.lineToPoint(NSPoint::new(x, height));
             x += 4.0;
         }
-        rgb(0.4, 0.33, 0.25, 0.035).setStroke();
+        rgb(0.0, 0.0, 0.0, 0.05).setStroke();
         warp.stroke();
         // Shade at the sides, where the fabric curls a little.
         let edge = width * 0.06;

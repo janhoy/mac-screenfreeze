@@ -42,6 +42,9 @@ pub enum Content<'a> {
 const FADE_SECONDS: f64 = 1.0;
 /// How long pulling down the roller blind takes.
 const BLIND_SECONDS: f64 = 1.0;
+/// Then how long the room takes to go dark, and how much of the blind can still be seen.
+const DARK_SECONDS: f64 = 0.7;
+const DARK_ALPHA: f64 = 0.07;
 
 pub struct Overlay {
     window: Retained<NSWindow>,
@@ -112,6 +115,7 @@ impl Overlay {
         self.stop_frost();
         self.picture.setAlphaValue(1.0);
         self.decor.setAlphaValue(1.0);
+        self.frost.setAlphaValue(1.0);
         let frame = screen.frame();
         let local = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
         self.picture.setFrame(local);
@@ -205,13 +209,25 @@ impl Overlay {
             v.setFrame(NSRect::new(NSPoint::new(0.0, h - blind::CASSETTE - shown), NSSize::new(w, shown)));
         };
         place(&fabric_view, 0.0);
+        let picture = self.picture.clone();
+        let cassette_view = self.decor.clone();
         let started = Instant::now();
         let block = RcBlock::new(move |timer: NonNull<NSTimer>| {
-            let p = (started.elapsed().as_secs_f64() / BLIND_SECONDS).min(1.0);
+            let t = started.elapsed().as_secs_f64();
+            let p = (t / BLIND_SECONDS).min(1.0);
             place(&fabric_view, blind::drop(p));
             if p >= 1.0 {
-                place(&fabric_view, 1.0);
-                unsafe { timer.as_ref() }.invalidate();
+                // The blind is closed: the picture behind it is gone, and with no light
+                // coming in, the blind itself fades almost to black.
+                picture.setAlphaValue(0.0);
+                let q = ((t - BLIND_SECONDS) / DARK_SECONDS).min(1.0);
+                let q = q * q * (3.0 - 2.0 * q);
+                let alpha = 1.0 - (1.0 - DARK_ALPHA) * q;
+                fabric_view.setAlphaValue(alpha);
+                cassette_view.setAlphaValue(alpha);
+                if q >= 1.0 {
+                    unsafe { timer.as_ref() }.invalidate();
+                }
             }
         });
         let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) };
