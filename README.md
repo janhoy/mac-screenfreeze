@@ -15,7 +15,7 @@ the audience only sees what you let them see.
 | Blank  | `⌃⌥⌘B` | their screen fading to black, with a flashlight or a sleeping cat in the corner, or a roller blind pulled down over it |
 | Images | `⌃⌥⌘1` … `⌃⌥⌘0` | one of up to ten pictures you choose: a logo, a break slide, "questions?" |
 
-<p align="center"><img src="docs/roller-blind.gif" width="800" alt="Blank with the roller blind: a grey blind is pulled down over the audience screen while the room goes dark"></p>
+<p align="center"><a href="docs/roller-blind.gif"><img src="docs/roller-blind-poster.png" width="800" alt="Blank with the roller blind: a grey blind is pulled down over the audience screen while the room goes dark. Click to play."></a><br><sub>Click to play the roller blind</sub></p>
 
 Press the same shortcut again to give the screen back; another shortcut switches straight
 to that one. While an overlay is up the menu-bar icon changes and reads FROZEN, BLANK or
