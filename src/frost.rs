@@ -30,6 +30,8 @@ pub struct Frost {
     reach: f64,
     /// How strong the edge haze is, 0..1.
     haze: f64,
+    /// Hair-thin strokes, for the fine frost.
+    fine: bool,
 }
 
 /// A small deterministic random generator; good enough for crystals.
@@ -48,50 +50,35 @@ impl Rng {
 }
 
 impl Frost {
-    /// Fine frost: many tiny six-armed ice crystals, thick at the edges and thinning out
-    /// toward the middle, appearing from the edges inward.
+    /// Fine frost, as on a house window on a cold morning: dense, feathery strands of ice
+    /// growing a few centimetres in from the frame. The screen stands for a window about
+    /// a metre wide, so a centimetre is a hundredth of its width.
     pub fn small(width: f64, height: f64, seed: u64) -> Frost {
         let mut rng = Rng(seed | 1);
         let mut segs = Vec::new();
-        let short = width.min(height);
-        let count = ((width + height) / 2.2) as usize;
-        for _ in 0..count {
-            // Distance in from the nearest edge: mostly close to it, a few further in.
-            let inset = -(1.0 - rng.next()).ln() * short * 0.045;
-            if inset > short * 0.35 {
-                continue;
-            }
-            let (x, y) = match (rng.next() * 4.0) as u32 {
-                0 => (rng.range(0.0, width), inset),
-                1 => (rng.range(0.0, width), height - inset),
-                2 => (inset, rng.range(0.0, height)),
-                _ => (width - inset, rng.range(0.0, height)),
-            };
-            // Crystals in the corners are nearer two edges: reach them first.
-            let edge = x.min(width - x).min(y).min(height - y);
-            let size = rng.range(3.0, 11.0) * (1.0 - edge / (short * 0.5)).max(0.35);
-            let turn = rng.range(0.0, PI / 3.0);
-            for arm in 0..6 {
-                let a = turn + arm as f64 * PI / 3.0;
-                let tip = (x + size * a.cos(), y + size * a.sin());
-                segs.push(Seg { a: (x, y), b: tip, d0: edge, len: size, class: 2 });
-                // A pair of tiny barbs halfway out.
-                let mid = (x + size * 0.55 * a.cos(), y + size * 0.55 * a.sin());
-                for side in [-1.0, 1.0] {
-                    let b = a + side * PI / 3.0;
-                    let bl = size * 0.32;
-                    segs.push(Seg {
-                        a: mid,
-                        b: (mid.0 + bl * b.cos(), mid.1 + bl * b.sin()),
-                        d0: edge + size * 0.55,
-                        len: bl,
-                        class: 2,
-                    });
-                }
+        let cm = width.max(height) / 100.0;
+        let edges: [((f64, f64), (f64, f64), f64); 4] = [
+            ((0.0, 0.0), (width, 0.0), PI / 2.0),
+            ((0.0, height), (width, height), -PI / 2.0),
+            ((0.0, 0.0), (0.0, height), 0.0),
+            ((width, 0.0), (width, height), PI),
+        ];
+        for (start, end, inward) in edges {
+            let edge_len = ((end.0 - start.0).powi(2) + (end.1 - start.1).powi(2)).sqrt();
+            let mut s = rng.range(0.0, 0.4 * cm);
+            while s < edge_len {
+                let f = s / edge_len;
+                let root = (start.0 + (end.0 - start.0) * f, start.1 + (end.1 - start.1) * f);
+                // Mostly 1-3 cm; up to about 7 cm in the corners, where frost starts.
+                let corner = 1.0 - ((f.min(1.0 - f) * edge_len) / (12.0 * cm)).min(1.0);
+                let len = cm * rng.range(0.4, 2.0) * (1.0 + 1.8 * corner * corner);
+                let angle = inward + rng.range(-1.1, 1.1);
+                fern(&mut segs, &mut rng, root, angle, len, 0.0, cm, true);
+                s += cm * rng.range(0.25, 0.6);
             }
         }
         let reach = segs.iter().map(|s| s.d0 + s.len).fold(0.0, f64::max);
-        Frost { size: (width, height), segs, reach, haze: 0.5 }
+        Frost { size: (width, height), segs, reach, haze: 0.35, fine: true }
     }
 
     /// Big frost: branching crystals creeping in from every edge, longest in the corners.
@@ -124,7 +111,7 @@ impl Frost {
             }
         }
         let reach = segs.iter().map(|s| s.d0 + s.len).fold(0.0, f64::max);
-        Frost { size: (width, height), segs, reach, haze: 1.0 }
+        Frost { size: (width, height), segs, reach, haze: 1.0, fine: false }
     }
 
     /// The frost at progress t (0..1), as an image the size of the screen.
@@ -155,7 +142,12 @@ impl Frost {
         let limit = t * self.reach;
         // Each class is stroked twice: a soft steel-blue edge, so the frost shows on light
         // slides too, then the icy white crystal on top.
-        let styles = [(3.0, 0.85), (2.0, 0.72), (1.2, 0.6)];
+        let styles = if self.fine {
+            [(1.1, 0.8), (0.7, 0.65), (0.5, 0.5)]
+        } else {
+            [(3.0, 0.85), (2.0, 0.72), (1.2, 0.6)]
+        };
+        let shadow = if self.fine { 1.2 } else { 2.5 };
         for (class, (width, alpha)) in styles.iter().enumerate() {
             let path = NSBezierPath::bezierPath();
             path.setLineCapStyle(NSLineCapStyle::Round);
@@ -164,12 +156,56 @@ impl Frost {
                 path.moveToPoint(NSPoint::new(s.a.0, s.a.1));
                 path.lineToPoint(NSPoint::new(s.a.0 + (s.b.0 - s.a.0) * f, s.a.1 + (s.b.1 - s.a.1) * f));
             }
-            path.setLineWidth(width + 2.5);
+            path.setLineWidth(width + shadow);
             NSColor::colorWithSRGBRed_green_blue_alpha(0.22, 0.42, 0.62, 0.22).setStroke();
             path.stroke();
             path.setLineWidth(*width);
             NSColor::colorWithSRGBRed_green_blue_alpha(0.94, 0.98, 1.0, *alpha).setStroke();
             path.stroke();
+        }
+    }
+}
+
+/// A feathery strand of ice: a wandering stem with short barbs on both sides, shrinking
+/// toward the tip, and now and then a fork that grows its own barbs.
+#[allow(clippy::too_many_arguments)]
+fn fern(segs: &mut Vec<Seg>, rng: &mut Rng, root: (f64, f64), angle: f64, len: f64, d0: f64, cm: f64, fork: bool) {
+    let step = cm * 0.12;
+    let mut p = root;
+    let mut a = angle;
+    let mut bend = rng.range(-0.06, 0.06);
+    let mut d = 0.0;
+    let mut next_barb = rng.range(0.1, 0.25) * cm;
+    while d < len {
+        let l = step.min(len - d);
+        let q = (p.0 + l * a.cos(), p.1 + l * a.sin());
+        segs.push(Seg { a: p, b: q, d0: d0 + d, len: l, class: 0 });
+        p = q;
+        d += l;
+        bend = (bend + rng.range(-0.04, 0.04)).clamp(-0.12, 0.12);
+        a += bend;
+        if d >= next_barb {
+            let left = 1.0 - d / len;
+            for side in [-1.0, 1.0] {
+                if rng.next() < 0.8 {
+                    let b = a + side * rng.range(0.55, 0.8);
+                    let bl = cm * rng.range(0.08, 0.26) * (0.25 + left);
+                    segs.push(Seg {
+                        a: p,
+                        b: (p.0 + bl * b.cos(), p.1 + bl * b.sin()),
+                        d0: d0 + d,
+                        len: bl,
+                        class: 1,
+                    });
+                }
+            }
+            next_barb = d + rng.range(0.08, 0.18) * cm;
+            if fork && left > 0.3 && rng.next() < 0.1 {
+                let side = if rng.next() < 0.5 { -1.0 } else { 1.0 };
+                let turn = side * rng.range(0.5, 0.9);
+                let flen = len * left * rng.range(0.4, 0.7);
+                fern(segs, rng, p, a + turn, flen, d0 + d, cm, false);
+            }
         }
     }
 }
