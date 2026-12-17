@@ -12,11 +12,12 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView, NSScreen,
+    NSBackingStoreType, NSColor, NSImage, NSImageAlignment, NSImageScaling, NSImageView, NSScreen,
     NSScreenSaverWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString, NSTimer};
 
+use crate::blind;
 use crate::frost::Frost;
 
 /// Objects that can rest on the bottom edge of a blanked screen: their key in the
@@ -39,6 +40,8 @@ pub enum Content<'a> {
 
 /// How long Blank takes to fade to black.
 const FADE_SECONDS: f64 = 1.0;
+/// How long pulling down the roller blind takes.
+const BLIND_SECONDS: f64 = 1.0;
 
 pub struct Overlay {
     window: Retained<NSWindow>,
@@ -114,6 +117,8 @@ impl Overlay {
         self.picture.setFrame(local);
         self.frost.setFrame(local);
         self.frost.setImage(None);
+        self.frost.setImageScaling(NSImageScaling::ScaleAxesIndependently);
+        self.frost.setImageAlignment(NSImageAlignment::AlignCenter);
         self.decor.setImage(None);
 
         match content {
@@ -124,6 +129,10 @@ impl Overlay {
                 }
             }
             Content::Image(img) => self.picture.setImage(Some(img)),
+            Content::Blank(start, "blind") => {
+                self.picture.setImage(start);
+                self.start_blind(frame.size);
+            }
             Content::Blank(start, object) => {
                 self.picture.setImage(start);
                 if let Some((_, img, share, margin)) = self.objects.iter().find(|(n, ..)| *n == object) {
@@ -175,6 +184,37 @@ impl Overlay {
             }
         });
         let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 30.0, true, &block) };
+        *self.timer.borrow_mut() = Some(timer);
+    }
+
+    /// Pull a roller blind down over the screen. The fabric (the frost view, unused in
+    /// Blank) is shown bottom-aligned in a view that grows down from the cassette.
+    fn start_blind(&self, size: NSSize) {
+        let (w, h) = (size.width, size.height);
+        let cassette = blind::cassette(w);
+        self.decor.setImageScaling(NSImageScaling::ScaleAxesIndependently);
+        self.decor.setFrame(NSRect::new(NSPoint::new(0.0, h - blind::CASSETTE), NSSize::new(w, blind::CASSETTE)));
+        self.decor.setImage(Some(&cassette));
+
+        let fabric_view = self.frost.clone();
+        fabric_view.setImageScaling(NSImageScaling::ScaleNone);
+        fabric_view.setImageAlignment(NSImageAlignment::AlignBottom);
+        fabric_view.setImage(Some(&blind::fabric(w, h)));
+        let place = move |v: &NSImageView, down: f64| {
+            let shown = (h - blind::CASSETTE) * down;
+            v.setFrame(NSRect::new(NSPoint::new(0.0, h - blind::CASSETTE - shown), NSSize::new(w, shown)));
+        };
+        place(&fabric_view, 0.0);
+        let started = Instant::now();
+        let block = RcBlock::new(move |timer: NonNull<NSTimer>| {
+            let p = (started.elapsed().as_secs_f64() / BLIND_SECONDS).min(1.0);
+            place(&fabric_view, blind::drop(p));
+            if p >= 1.0 {
+                place(&fabric_view, 1.0);
+                unsafe { timer.as_ref() }.invalidate();
+            }
+        });
+        let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) };
         *self.timer.borrow_mut() = Some(timer);
     }
 

@@ -7,6 +7,7 @@
 //! keys show up to ten pictures chosen in the menu. Every shortcut is configurable;
 //! pressing it again lifts the overlay.
 
+mod blind;
 mod config;
 mod frost;
 mod overlay;

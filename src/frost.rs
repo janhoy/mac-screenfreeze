@@ -202,10 +202,22 @@ fn grow(segs: &mut Vec<Seg>, rng: &mut Rng, root: (f64, f64), angle: f64, len: f
     }
 }
 
-/// Write a few frames of the frost as PNGs into `dir` (a development aid).
+/// Write a few frames of the frost, and the roller blind, as PNGs into `dir` (a
+/// development aid).
 pub fn render_frames(dir: &str, width: f64, height: f64) {
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
     use objc2_foundation::NSDictionary;
+    let save = |img: &NSImage, name: &str| {
+        let Some(tiff) = img.TIFFRepresentation() else { return };
+        let Some(rep) = NSBitmapImageRep::imageRepWithData(&tiff) else { return };
+        if let Some(png) = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) } {
+            let path = format!("{dir}/{name}.png");
+            let _ = std::fs::write(&path, png.to_vec());
+            println!("{path}");
+        }
+    };
+    save(&crate::blind::fabric(width, height), "blind-fabric");
+    save(&crate::blind::cassette(width), "blind-cassette");
     for (name, frost) in [("big", Frost::new(width, height, 0x5eed)), ("small", Frost::small(width, height, 0x5eed))] {
     let frost = Rc::new(frost);
     for t in [0.15, 0.35, 0.6, 1.0] {

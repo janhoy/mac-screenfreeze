@@ -18,8 +18,8 @@ pub const DIGITS: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
 pub const FREEZE_EFFECTS: [(&str, &str); 3] =
     [("big", "Ice crystals, big"), ("small", "Ice crystals, tiny"), ("none", "None")];
 /// What rests on the blanked screen.
-pub const BLANK_OBJECTS: [(&str, &str); 3] =
-    [("none", "Nothing (just black)"), ("flashlight", "Flashlight"), ("cat", "Sleeping cat")];
+pub const BLANK_OBJECTS: [(&str, &str); 4] =
+    [("none", "Nothing (just black)"), ("flashlight", "Flashlight"), ("cat", "Sleeping cat"), ("blind", "Roller blind")];
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
