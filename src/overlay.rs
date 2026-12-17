@@ -52,6 +52,8 @@ pub struct Overlay {
     decor: Retained<NSImageView>,
     objects: Vec<(&'static str, Retained<NSImage>, f64, f64)>,
     timer: RefCell<Option<Retained<NSTimer>>>,
+    /// Black, over everything; its alpha darkens the whole screen evenly.
+    shade: Retained<NSImageView>,
 }
 
 fn image_view(mtm: MainThreadMarker, frame: NSRect) -> Retained<NSImageView> {
@@ -94,6 +96,16 @@ impl Overlay {
         container.addSubview(&picture);
         container.addSubview(&frost);
         container.addSubview(&decor);
+        let shade = image_view(mtm, frame);
+        shade.setImageScaling(NSImageScaling::ScaleAxesIndependently);
+        let black = RcBlock::new(|r: NSRect| -> objc2::runtime::Bool {
+            NSColor::blackColor().setFill();
+            objc2_app_kit::NSBezierPath::fillRect(r);
+            objc2::runtime::Bool::YES
+        });
+        shade.setImage(Some(&NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(8.0, 8.0), false, &black)));
+        shade.setAlphaValue(0.0);
+        container.addSubview(&shade);
         window.setContentView(Some(&container));
 
         let objects = BLANK_OBJECTS
@@ -102,7 +114,7 @@ impl Overlay {
                 NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png)).map(|img| (*name, img, *width, *margin))
             })
             .collect();
-        Overlay { window, picture, frost, decor, objects, timer: RefCell::new(None) }
+        Overlay { window, picture, frost, decor, objects, timer: RefCell::new(None), shade }
     }
 
     /// What the overlay shows right now, when it is up: the starting point for a fade.
@@ -115,7 +127,9 @@ impl Overlay {
         self.picture.setAlphaValue(1.0);
         self.decor.setAlphaValue(1.0);
         self.frost.setAlphaValue(1.0);
+        self.shade.setAlphaValue(0.0);
         let frame = screen.frame();
+        self.shade.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
         let local = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
         self.picture.setFrame(local);
         self.frost.setFrame(local);
@@ -209,8 +223,7 @@ impl Overlay {
             v.setFrame(NSRect::new(NSPoint::new(0.0, h - blind::CASSETTE - shown), NSSize::new(w, shown)));
         };
         place(&fabric_view, 0.0);
-        let picture = self.picture.clone();
-        let cassette_view = self.decor.clone();
+        let shade = self.shade.clone();
         let started = Instant::now();
         let block = RcBlock::new(move |timer: NonNull<NSTimer>| {
             let t = started.elapsed().as_secs_f64();
@@ -219,12 +232,8 @@ impl Overlay {
             place(&fabric_view, down);
             // Less and less light gets in as the blind comes down: the whole screen,
             // blind included, darkens with it until only a trace of the blind is left.
-            let alpha = 1.0 - (1.0 - DARK_ALPHA) * down.min(1.0);
-            picture.setAlphaValue(alpha);
-            fabric_view.setAlphaValue(alpha);
-            cassette_view.setAlphaValue(alpha);
+            shade.setAlphaValue((1.0 - DARK_ALPHA) * down.min(1.0));
             if p >= 1.0 {
-                picture.setAlphaValue(0.0);
                 unsafe { timer.as_ref() }.invalidate();
             }
         });
