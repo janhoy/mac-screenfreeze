@@ -311,7 +311,18 @@ impl App {
                     }
                 }
             }
-            Action::Blank => self.overlay.show(&screen, Content::Blank),
+            Action::Blank => {
+                // Fade from what the audience sees now: the overlay already up, or a
+                // fresh snapshot. Without Screen Recording permission, straight to black.
+                let start = self.overlay.picture().or_else(|| {
+                    if !screens::has_capture_permission() {
+                        return None;
+                    }
+                    self.overlay.hide();
+                    screens::capture(&screen).ok()
+                });
+                self.overlay.show(&screen, Content::Blank(start.as_deref()));
+            }
             Action::Image(_) => {
                 let img = picture.expect("loaded above");
                 self.overlay.show(&screen, Content::Image(&img));

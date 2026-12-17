@@ -12,7 +12,7 @@ the audience only sees what you let them see.
 | Action | Default shortcut | The audience sees |
 | ------ | ---------------- | ----------------- |
 | Freeze | `⌃⌥⌘F` | a still snapshot of their screen, with frost creeping in from the edges |
-| Blank  | `⌃⌥⌘B` | black, with an old flashlight resting in the corner |
+| Blank  | `⌃⌥⌘B` | their screen fading to black, then an old flashlight resting in the corner |
 | Images | `⌃⌥⌘1` … `⌃⌥⌘0` | one of up to ten pictures you choose: a logo, a break slide, "questions?" |
 
 Press the same shortcut again to give the screen back; another shortcut switches straight

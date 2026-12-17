@@ -27,9 +27,13 @@ const FROST_SECONDS: f64 = 2.2;
 
 pub enum Content<'a> {
     Frozen(&'a NSImage),
-    Blank,
+    /// Black; given what the screen showed, it fades from that to black first.
+    Blank(Option<&'a NSImage>),
     Image(&'a NSImage),
 }
+
+/// How long Blank takes to fade to black.
+const FADE_SECONDS: f64 = 1.0;
 
 pub struct Overlay {
     window: Retained<NSWindow>,
@@ -86,8 +90,15 @@ impl Overlay {
         Overlay { window, picture, frost, decor, flashlight, timer: RefCell::new(None) }
     }
 
+    /// What the overlay shows right now, when it is up: the starting point for a fade.
+    pub fn picture(&self) -> Option<Retained<NSImage>> {
+        if self.window.isVisible() { self.picture.image() } else { None }
+    }
+
     pub fn show(&self, screen: &NSScreen, content: Content) {
         self.stop_frost();
+        self.picture.setAlphaValue(1.0);
+        self.decor.setAlphaValue(1.0);
         let frame = screen.frame();
         let local = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
         self.picture.setFrame(local);
@@ -101,8 +112,8 @@ impl Overlay {
                 self.start_frost(frame.size);
             }
             Content::Image(img) => self.picture.setImage(Some(img)),
-            Content::Blank => {
-                self.picture.setImage(None);
+            Content::Blank(start) => {
+                self.picture.setImage(start);
                 if let Some(flashlight) = &self.flashlight {
                     // Resting on the bottom edge of the frame, at the right.
                     let size = flashlight.size();
@@ -114,6 +125,9 @@ impl Overlay {
                         NSSize::new(w, h),
                     ));
                     self.decor.setImage(Some(flashlight));
+                }
+                if start.is_some() {
+                    self.start_fade();
                 }
             }
         }
@@ -146,6 +160,25 @@ impl Overlay {
             }
         });
         let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 30.0, true, &block) };
+        *self.timer.borrow_mut() = Some(timer);
+    }
+
+    /// Dim the picture to black, then let the flashlight come on.
+    fn start_fade(&self) {
+        let picture = self.picture.clone();
+        let decor = self.decor.clone();
+        decor.setAlphaValue(0.0);
+        let started = Instant::now();
+        let block = RcBlock::new(move |timer: NonNull<NSTimer>| {
+            let p = (started.elapsed().as_secs_f64() / FADE_SECONDS).min(1.0);
+            picture.setAlphaValue(1.0 - p * p * (3.0 - 2.0 * p));
+            decor.setAlphaValue(((p - 0.6) / 0.4).clamp(0.0, 1.0));
+            if p >= 1.0 {
+                picture.setImage(None);
+                unsafe { timer.as_ref() }.invalidate();
+            }
+        });
+        let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) };
         *self.timer.borrow_mut() = Some(timer);
     }
 
