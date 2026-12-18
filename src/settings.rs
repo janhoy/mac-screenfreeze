@@ -292,8 +292,22 @@ impl Settings {
 
     pub fn show(&self, cfg: &Config) {
         self.refresh(cfg);
-        NSApplication::sharedApplication(self.mtm).activate();
-        self.window.makeKeyAndOrderFront(None);
+        // Chosen from the menu-bar menu, this runs while the menu is still closing. A
+        // menu-bar app is not active then, and macOS may ignore a polite activate(),
+        // leaving the window behind other apps until something else activates us. So
+        // wait for the menu to close, then insist.
+        let window = self.window.clone();
+        let mtm = self.mtm;
+        let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+            if !window.isVisible() {
+                window.center();
+            }
+            #[allow(deprecated)]
+            NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+            window.makeKeyAndOrderFront(None);
+            window.orderFrontRegardless();
+        });
+        unsafe { objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.05, false, &block) };
     }
 }
 
