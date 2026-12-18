@@ -41,8 +41,12 @@ IMAGE, so you always know what the room sees.
 With [Homebrew](https://brew.sh):
 
 ```bash
+brew trust --cask janhoy/tap/screenfreeze
 brew install --cask janhoy/tap/screenfreeze
 ```
+
+Homebrew only loads casks from taps outside its own once you trust them; the first line
+trusts just this cask.
 
 Or download the latest `.dmg` from [Releases](https://github.com/janhoy/mac-screenfreeze/releases),
 open it and drag **screenfreeze** to Applications. It runs on macOS 14 or later, on Apple
