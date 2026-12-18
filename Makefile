@@ -8,6 +8,7 @@ VERSION        := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head 
 TEAM_ID        ?= T54RNM25LK
 IDENTITY       ?= $(shell security find-identity -v -p codesigning | grep -m1 "Developer ID Application.*($(TEAM_ID))" | sed -E 's/.*"(.*)"/\1/')
 NOTARY_PROFILE ?= screenfreeze-notary
+TAP_REPO       ?= janhoy/homebrew-tap
 TARGETS        := aarch64-apple-darwin x86_64-apple-darwin
 # The universal build needs rustup, which provides the Intel target too.
 # Point at rustup's binaries directly: a Homebrew rust earlier in PATH has no Intel target.
@@ -17,7 +18,7 @@ DIST := dist
 APP  := $(DIST)/$(APP_NAME).app
 DMG  := $(DIST)/$(APP_NAME)-$(VERSION).dmg
 
-.PHONY: help build test run preview app dmg notarize release notary-setup icon assets clean
+.PHONY: help build test run preview app dmg notarize release tap notary-setup icon assets clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -60,10 +61,23 @@ notarize: dmg ## Notarize and staple the disk image (needs `make notary-setup` o
 	xcrun stapler staple "$(DMG)"
 	spctl --assess --type open --context context:primary-signature --verbose "$(DMG)"
 
-release: notarize ## Notarize, then publish the disk image as GitHub release v$(VERSION)
+release: ## Notarize, then publish the disk image as GitHub release v$(VERSION)
 	@git diff --quiet HEAD || { echo "Commit your changes first"; exit 1; }
+	$(MAKE) notarize
 	git push
 	gh release create v$(VERSION) "$(DMG)" --title "$(APP_NAME) $(VERSION)" --generate-notes --target $$(git rev-parse HEAD)
+
+tap: ## Point the Homebrew cask in $(TAP_REPO) at release v$(VERSION), and push it
+	@test -f "$(DMG)" || { echo "No $(DMG): run make release first"; exit 1; }
+	@gh release view v$(VERSION) >/dev/null || { echo "No GitHub release v$(VERSION): run make release first"; exit 1; }
+	tap=$$(mktemp -d) && \
+	gh repo clone $(TAP_REPO) "$$tap" && \
+	mkdir -p "$$tap/Casks" && \
+	sed -e 's/@VERSION@/$(VERSION)/' -e "s/@SHA256@/$$(shasum -a 256 "$(DMG)" | cut -d' ' -f1)/" \
+	  packaging/screenfreeze.rb.in > "$$tap/Casks/screenfreeze.rb" && \
+	cd "$$tap" && git add Casks/screenfreeze.rb && \
+	{ git diff --cached --quiet || { git commit -m "screenfreeze $(VERSION)" && git push; }; }
+	@echo "Install with: brew install --cask $(subst homebrew-,,$(TAP_REPO))/screenfreeze"
 
 notary-setup: ## Store notarization credentials in the keychain (asks for an app-specific password)
 	@test -n "$(APPLE_ID)" || { echo "Usage: make notary-setup APPLE_ID=you@example.com"; exit 1; }

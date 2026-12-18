@@ -38,13 +38,18 @@ IMAGE, so you always know what the room sees.
 
 ## Install
 
-Download the latest `.dmg` from [Releases](https://github.com/janhoy/mac-screenfreeze/releases),
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask janhoy/tap/screenfreeze
+```
+
+Or download the latest `.dmg` from [Releases](https://github.com/janhoy/mac-screenfreeze/releases),
 open it and drag **screenfreeze** to Applications. It runs on macOS 14 or later, on Apple
 silicon and Intel.
 
 The first time, macOS asks for **Screen Recording** permission, which Freeze needs to take
-its snapshot (System Settings → Privacy & Security → Screen & System Audio Recording). To
-start screenfreeze with your Mac, add it under System Settings → General → Login Items.
+its snapshot (System Settings → Privacy & Security → Screen & System Audio Recording).  It also offers to open at login, so the shortcuts are always ready.
 
 ## Menu and settings
 
