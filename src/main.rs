@@ -9,6 +9,7 @@
 
 mod blind;
 mod config;
+mod login;
 mod frost;
 mod overlay;
 mod recorder;
@@ -211,7 +212,32 @@ impl App {
             // Ask up front, so the first Freeze in front of a class works.
             screens::request_capture_permission();
         }
+        app.ask_open_at_login();
         app
+    }
+
+    /// On the first run, ask once whether to open at login: a presenter wants the
+    /// shortcuts to work without remembering to start the app before class.
+    fn ask_open_at_login(&mut self) {
+        if self.cfg.login_asked || !login::available() || login::enabled() {
+            return;
+        }
+        self.cfg.login_asked = true;
+        self.cfg.save();
+        let alert = NSAlert::new(self.mtm);
+        alert.setMessageText(&NSString::from_str("Open screenfreeze when you log in?"));
+        alert.setInformativeText(&NSString::from_str(
+            "Then the Freeze and Blank shortcuts always work, without starting the app first. \
+             You can change this later in Settings, or in System Settings → General → Login Items.",
+        ));
+        alert.addButtonWithTitle(&NSString::from_str("Open at Login"));
+        alert.addButtonWithTitle(&NSString::from_str("Not Now"));
+        NSApplication::sharedApplication(self.mtm).activate();
+        if alert.runModal() == objc2_app_kit::NSAlertFirstButtonReturn {
+            if let Err(e) = login::set(true) {
+                self.alert("Could not add the login item", &e);
+            }
+        }
     }
 
     /// Returns true when the app should quit.
@@ -264,6 +290,12 @@ impl App {
                     self.cfg.freeze_effect = key.to_string();
                     self.cfg.save();
                 }
+            }
+            Click::OpenAtLogin(on) => {
+                if let Err(e) = login::set(on) {
+                    self.alert("Could not change the login item", &e);
+                }
+                self.settings.refresh(&self.cfg);
             }
             Click::BlankObject(i) => {
                 if let Some((key, _)) = config::BLANK_OBJECTS.get(i) {

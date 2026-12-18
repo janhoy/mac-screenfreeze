@@ -39,6 +39,9 @@ pub struct Config {
     pub freeze_effect: String,
     /// One of BLANK_OBJECTS.
     pub blank_object: String,
+    /// Whether the first-run question about opening at login has been asked. Whether it
+    /// is on lives in macOS's Login Items, not here.
+    pub login_asked: bool,
     /// Number key ("0" to "9") → image file.
     pub images: BTreeMap<String, String>,
     /// The single image of earlier versions; moved to number 1 on load.
@@ -55,6 +58,7 @@ impl Default for Config {
             display: AUTO.into(),
             freeze_effect: "big".into(),
             blank_object: "flashlight".into(),
+            login_asked: false,
             images: BTreeMap::new(),
             image: None,
         }

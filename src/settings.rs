@@ -26,6 +26,8 @@ pub enum Click {
     FreezeEffect(usize),
     /// Index into BLANK_OBJECTS.
     BlankObject(usize),
+    /// The "Open at login" checkbox, with its new state.
+    OpenAtLogin(bool),
 }
 
 impl Click {
@@ -38,12 +40,14 @@ impl Click {
             Click::RemoveImage(d) => 200 + d as isize,
             Click::FreezeEffect(_) => 300,
             Click::BlankObject(_) => 301,
+            Click::OpenAtLogin(_) => 302,
         }
     }
     fn from_tag(tag: isize, index: usize) -> Option<Click> {
         Some(match tag {
             300 => Click::FreezeEffect(index),
             301 => Click::BlankObject(index),
+            302 => Click::OpenAtLogin(index == 1),
             1 => Click::ChangeFreeze,
             2 => Click::ChangeBlank,
             3 => Click::ChangeImageModifiers,
@@ -72,7 +76,12 @@ define_class!(
         #[unsafe(method(clicked:))]
         fn clicked(&self, sender: &NSButton) {
             // Pop-up menus report the chosen entry; buttons have none.
-            let index: isize = if sender.tag() >= 300 { unsafe { msg_send![sender, indexOfSelectedItem] } } else { 0 };
+            // Pop-up menus report the chosen entry, the checkbox its state; buttons nothing.
+            let index: isize = match sender.tag() {
+                302 => sender.state(),
+                300.. => unsafe { msg_send![sender, indexOfSelectedItem] },
+                _ => 0,
+            };
             if let (Some(click), Some(sink)) = (Click::from_tag(sender.tag(), index.max(0) as usize), SINK.get()) {
                 (sink.lock().unwrap())(click);
             }
@@ -93,6 +102,7 @@ pub struct Settings {
     images_label: Retained<NSTextField>,
     freeze_effect: Retained<NSPopUpButton>,
     blank_object: Retained<NSPopUpButton>,
+    open_at_login: Retained<NSButton>,
     /// Per number key: its shortcut, its file name, its Remove button.
     image_rows: Vec<(u8, Retained<NSTextField>, Retained<NSTextField>, Retained<NSButton>, Retained<NSButton>)>,
 }
@@ -102,6 +112,7 @@ impl Settings {
         let shortcut_rows = 3.0;
         let fun_rows = 2.0;
         let height = MARGIN * 2.0
+            + ROW + 12.0
             + 28.0 + shortcut_rows * ROW + 24.0
             + 28.0 + fun_rows * ROW + 24.0
             + 28.0 + DIGITS.len() as f64 * ROW;
@@ -152,6 +163,20 @@ impl Settings {
             view.addSubview(&l);
             l
         };
+
+        let open_at_login = unsafe {
+            NSButton::checkboxWithTitle_target_action(
+                &NSString::from_str("Open screenfreeze when you log in"),
+                Some(&target as &AnyObject),
+                Some(sel!(clicked:)),
+                mtm,
+            )
+        };
+        open_at_login.setTag(Click::OpenAtLogin(false).tag());
+        open_at_login.setFrame(NSRect::new(NSPoint::new(MARGIN, y - 24.0), NSSize::new(WIDTH - 2.0 * MARGIN, 22.0)));
+        open_at_login.setEnabled(crate::login::available());
+        view.addSubview(&open_at_login);
+        y -= ROW + 12.0;
 
         header("Shortcuts", y);
         y -= 28.0;
@@ -216,6 +241,7 @@ impl Settings {
             images_label,
             freeze_effect,
             blank_object,
+            open_at_login,
             image_rows,
         }
     }
@@ -232,6 +258,7 @@ impl Settings {
         };
         pick(&self.freeze_effect, &FREEZE_EFFECTS, &cfg.freeze_effect);
         pick(&self.blank_object, &BLANK_OBJECTS, &cfg.blank_object);
+        self.open_at_login.setState(crate::login::enabled() as isize);
         for (digit, key, name, choose, remove) in &self.image_rows {
             set(key, &pretty(&cfg.image_shortcut(*digit)));
             let path = cfg.image(*digit);

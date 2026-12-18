@@ -38,7 +38,8 @@ display** (Automatic picks the external display, or choose one by name), and **S
 
 The Settings window holds the rest: change the Freeze and Blank shortcuts or the modifiers
 for the number keys by pressing the new combination, and choose, change or remove the
-picture on each number key. Under Effects, pick how Freeze shows it is frozen (big ice
+picture on each number key. On first launch screenfreeze asks whether to open at login, so the shortcuts are always
+ready; the "Open screenfreeze when you log in" checkbox in Settings changes it later. Under Effects, pick how Freeze shows it is frozen (big ice
 crystals, tiny ones, or nothing) and what Blank shows (black at once, a fade to black, a
 flashlight or a sleeping cat resting on it, or a roller blind pulled down over the screen). A number key with no picture asks for one the first time you
 press it.
