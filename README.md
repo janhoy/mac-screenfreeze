@@ -15,7 +15,22 @@ the audience only sees what you let them see.
 | Blank  | `⌃⌥⌘B` | their screen fading to black, with a flashlight or a sleeping cat in the corner, or a roller blind pulled down over it |
 | Images | `⌃⌥⌘1` … `⌃⌥⌘0` | one of up to ten pictures you choose: a logo, a break slide, "questions?" |
 
-<p align="center"><a href="docs/roller-blind.gif"><img src="docs/roller-blind-poster.png" width="800" alt="Blank with the roller blind: a grey blind is pulled down over the audience screen while the room goes dark. Click to play."></a><br><sub>Click to play the roller blind</sub></p>
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/freeze-ice-big.png" alt="Freeze with big ice crystals creeping in from the edges of a slide"><br><sub><b>Freeze</b>, big ice crystals</sub></td>
+    <td width="50%"><img src="docs/screenshots/freeze-ice-tiny.png" alt="Freeze with fine, feathery frost along the edges of a slide"><br><sub><b>Freeze</b>, tiny ice crystals</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/blank-cat.png" alt="Blank: a black screen with a sleeping cat in the bottom right corner"><br><sub><b>Blank</b>, sleeping cat</sub></td>
+    <td><img src="docs/screenshots/blank-roller-blind.png" alt="Blank: a grey roller blind halfway down over a slide, the screen darkening"><br><sub><b>Blank</b>, roller blind halfway down</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/screenshots/menu.png" alt="The screenfreeze menu in the menu bar"><br><sub>The menu-bar menu</sub></td>
+    <td valign="top"><img src="docs/screenshots/settings.png" alt="The Settings window: open at login, shortcuts, effects and pictures for the number keys"><br><sub>Settings</sub></td>
+  </tr>
+</table>
 
 Press the same shortcut again to give the screen back; another shortcut switches straight
 to that one. While an overlay is up the menu-bar icon changes and reads FROZEN, BLANK or

@@ -290,6 +290,10 @@ impl Settings {
         }
     }
 
+    pub fn window_number(&self) -> isize {
+        self.window.windowNumber()
+    }
+
     pub fn show(&self, cfg: &Config) {
         self.refresh(cfg);
         // Chosen from the menu-bar menu, this runs while the menu is still closing. A

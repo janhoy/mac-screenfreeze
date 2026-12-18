@@ -212,8 +212,49 @@ impl App {
             // Ask up front, so the first Freeze in front of a class works.
             screens::request_capture_permission();
         }
-        app.ask_open_at_login();
+        if let Ok(dir) = std::env::var("SCREENFREEZE_SHOTS") {
+            app.take_shots(dir);
+        } else {
+            app.ask_open_at_login();
+        }
         app
+    }
+
+    /// A development aid for the README: screenshot the Settings window and the open
+    /// menu into `dir`, then quit. Run with SCREENFREEZE_SHOTS=dir.
+    fn take_shots(&self, dir: String) {
+        self.settings.show(&self.cfg);
+        let window = self.settings.window_number();
+        let tray = self.tray.clone();
+        let mtm = self.mtm;
+        let block = block2::RcBlock::new(move |_t: std::ptr::NonNull<objc2_foundation::NSTimer>| {
+            let _ = std::process::Command::new("/usr/sbin/screencapture")
+                .args(["-x", "-l", &window.to_string(), &format!("{dir}/settings.png")])
+                .status();
+            for w in NSApplication::sharedApplication(mtm).windows() {
+                w.orderOut(None);
+            }
+            if let Some(r) = tray.rect() {
+                println!("tray rect {:?} {:?}", r.position, r.size);
+            }
+            // The menu runs its own loop until closed, so take its picture from another
+            // thread, then quit from there.
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1200));
+                let _ = std::process::Command::new("/usr/sbin/screencapture")
+                    .args(["-x", "-m", &format!("{dir}/menu-screen.png")])
+                    .status();
+                std::process::exit(0);
+            });
+            // A plain backdrop, so whatever is on screen does not show through the menu.
+            let backdrop = overlay::backdrop(mtm);
+            #[allow(deprecated)]
+            NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
+            tray.show_menu();
+            drop(backdrop);
+        });
+        unsafe { objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0, false, &block) };
     }
 
     /// On the first run, ask once whether to open at login: a presenter wants the

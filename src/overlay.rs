@@ -271,3 +271,23 @@ impl Overlay {
 pub fn load_image(path: &str) -> Option<Retained<NSImage>> {
     NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(path))
 }
+
+/// A plain dark window over the main screen, below the menu bar and menus (for README
+/// screenshots).
+pub fn backdrop(mtm: MainThreadMarker) -> Retained<NSWindow> {
+    let screen = NSScreen::mainScreen(mtm).expect("a screen");
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            screen.visibleFrame(),
+            NSWindowStyleMask::Borderless,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(0.16, 0.18, 0.22, 1.0)));
+    window.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+    window.orderFrontRegardless();
+    window
+}
